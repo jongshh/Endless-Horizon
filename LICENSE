@@ -1,0 +1,31 @@
+Endless Horizon
+Copyright (c) 2026 Jongsh. All rights reserved.
+
+This applies to Endless Horizon 1.0.0.9 and later: the source code, the compiled mod and every other file in this
+repository and in the released mod. The source code is published so that it can be read. Publishing it grants no rights
+beyond those written here.
+
+Allowed
+- Downloading Endless Horizon free of charge, from its Steam Workshop page or from this repository, and using it to play
+  RimWorld.
+- Using its public compatibility API (the namespace EndlessHorizon.Api, described in API.md) from your own mod.
+- Using the code examples in API.md in your own mod.
+- Making and sharing an independent translation mod: a separate mod that holds only your translations of Endless
+  Horizon's texts and needs Endless Horizon to be installed. It must not contain Endless Horizon's code, compiled mod or
+  other files.
+
+Needs the author's prior written permission
+- Reusing Endless Horizon's core code or assets, in whole or in part, including re-uploading the mod.
+- Redistributing a modified version.
+- Porting its code to another project.
+Anything not allowed above also needs the author's prior written permission.
+
+GitHub's Terms of Service let GitHub users view and fork this public repository on GitHub. That grants no other right.
+
+Earlier versions
+Endless Horizon 1.0.0.8 and earlier were published under the MIT License. Those versions keep the MIT License's terms.
+The MIT License does not extend to 1.0.0.9 or later.
+
+No warranty
+Endless Horizon is provided "as is", without warranty of any kind, express or implied. In no event shall the author be
+liable for any claim, damages or other liability arising from it or from its use.
