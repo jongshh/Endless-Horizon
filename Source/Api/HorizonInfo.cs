@@ -6,7 +6,7 @@ namespace EndlessHorizon.Api
 {
     public static class HorizonInfo
     {
-        public static int Version => 2;
+        public static int Version => 3;
 
         public static bool Has(string id)
         {
@@ -62,6 +62,12 @@ namespace EndlessHorizon.Api
         {
             try { return map != null && HorizonActivity.Shows(map) && HorizonSettings.Current.fog && !HorizonDebug.HideFog; }
             catch (Exception ex) { ApiSupport.Failed(nameof(FogShown), ex); return false; }
+        }
+
+        public static bool ThingsShown(Map map)
+        {
+            try { return map != null && HorizonActivity.Shows(map) && HorizonSettings.Current.things && HorizonDebug.Things; }
+            catch (Exception ex) { ApiSupport.Failed(nameof(ThingsShown), ex); return false; }
         }
 
         public static int Revision(Map map, string channel)

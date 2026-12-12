@@ -121,7 +121,7 @@ namespace EndlessHorizon
 
         public static bool Installed => Freiflaeche != null;
 
-        public static string Enable()
+        public static string Enable(Harmony harmony)
         {
             MethodBase target = TargetMethod();
             if (target == null) return "LivingWeather.Freiflaeche.Zeichnen missing";
@@ -141,11 +141,40 @@ namespace EndlessHorizon
                 if (id == Step) sky.Shown(map);
                 else if (id == "disposed") sky.Disposed(map);
             });
+            string shadows = KeepOutsideShadows(harmony);
+            HorizonInfo.Report(Owner, "shadows", shadows ?? "outside copies of plants keep their plain shadow");
             on = true;
             return null;
         }
 
+        private static string KeepOutsideShadows(Harmony harmony)
+        {
+            Type layer = AccessTools.TypeByName("LivingWeather.SchattenSchicht");
+            if (layer == null) return "no soft shadows in this version";
+            MethodInfo plants = AccessTools.DeclaredMethod(layer, "OhnePflanzenSchatten", Type.EmptyTypes);
+            MethodInfo things = AccessTools.DeclaredMethod(layer, "OhneVanillaSchatten", new[] { typeof(Thing) });
+            if (plants == null || things == null || !plants.IsStatic || !things.IsStatic || plants.ReturnType != typeof(bool) || things.ReturnType != typeof(bool))
+                return "its shadow rule changed: outside plants may have no shadow";
+            var prefix = new HarmonyMethod(typeof(Compat_WeatherReimagined), nameof(KeepShadowOutside));
+            harmony.Patch(plants, prefix: prefix);
+            harmony.Patch(things, prefix: prefix);
+            return null;
+        }
+
+        public static bool KeepShadowOutside(ref bool __result)
+        {
+            if (!on || !HorizonView.PrintingCell.IsValid) return true;
+#if EH_DEV
+            if (ShadowsAsBefore) return true;
+#endif
+            __result = true;
+            return false;
+        }
+
         internal static Mesh SkyOf(Map map) => sky.Current(map)?.Open;
+#if EH_DEV
+        internal static bool ShadowsAsBefore;
+#endif
 
         internal static Mesh OutsideSkyOf(Map map) => sky.Current(map)?.All;
 

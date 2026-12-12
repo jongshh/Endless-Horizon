@@ -125,6 +125,7 @@ namespace EndlessHorizon
             }
             FleckMirror(harmony);
             DirtyUp(harmony);
+            Camera(harmony);
         }
 
         private static void DirtyUp(Harmony harmony)
@@ -164,6 +165,91 @@ namespace EndlessHorizon
         }
 
         public static bool MirrorPrefix() => IntegrationFlecks.Outside <= 0;
+
+        private static AccessTools.FieldRef<CameraDriver, Vector3> cameraPos;
+        private static AccessTools.FieldRef<CameraDriver, float> cameraSize;
+        private static Action<CameraDriver> cameraApply;
+        private static Func<bool> calibrating;
+
+        private static void Camera(Harmony harmony)
+        {
+            try
+            {
+                Type clamp = AccessTools.TypeByName("AsAboveSoBelow.Patch_CameraDriver_ABClampToBand");
+                Type limits = AccessTools.TypeByName("AsAboveSoBelow.ABCameraBounds");
+                MethodInfo postfix = clamp == null ? null : AccessTools.DeclaredMethod(clamp, "Postfix");
+                FieldInfo unlocked = limits == null ? null : AccessTools.Field(limits, "CalibrationUnlocked");
+                MethodInfo apply = AccessTools.Method(typeof(CameraDriver), "ApplyPositionToGameObject");
+                ParameterInfo[] taken = postfix?.GetParameters();
+                if (postfix == null || !postfix.IsStatic || taken.Length == 0 || taken[0].ParameterType != typeof(CameraDriver)
+                    || unlocked == null || !unlocked.IsStatic || unlocked.FieldType != typeof(bool) || apply == null)
+                {
+                    Log.Message(IntegrationLog.Prefix + "As above, So below II: its camera limits changed; the camera may see past the ring north and south of a level.");
+                    return;
+                }
+                calibrating = System.Linq.Expressions.Expression.Lambda<Func<bool>>(System.Linq.Expressions.Expression.Field(null, unlocked)).Compile();
+                cameraPos = AccessTools.FieldRefAccess<CameraDriver, Vector3>("rootPos");
+                cameraSize = AccessTools.FieldRefAccess<CameraDriver, float>("rootSize");
+                cameraApply = AccessTools.MethodDelegate<Action<CameraDriver>>(apply);
+                harmony.Patch(postfix, postfix: Patch(nameof(CameraPostfix)));
+            }
+            catch (Exception ex)
+            {
+                cameraPos = null;
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the camera within the ring could not be set up; it may see past the ring north and south of a level. " + ex);
+            }
+        }
+
+        public static void CameraPostfix(CameraDriver __0)
+        {
+            CameraDriver driver = __0;
+#if EH_DEV
+            DevCameraCalls++;
+#endif
+            if (cameraPos == null || !on || broken || driver == null) return;
+            try
+            {
+                if (Current.ProgramState != ProgramState.Playing || Scribe.mode != LoadSaveMode.Inactive || calibrating()) return;
+                Map map = Find.CurrentMap;
+                if (map == null || !Banded(map, out Stack s) || !s.Managed || !Presenting() || !HorizonInfo.IsActive(map)) return;
+                int band = bandShown(map), ring = HorizonInfo.RingWidth(map);
+                if (band < groundBand(map) || ring <= 0) return;
+#if EH_DEV
+                DevCameraKept++;
+#endif
+                CellRect rows = bandRect(map, band);
+                Vector3 pos = cameraPos(driver);
+                float z = KeepWithin(cameraSize(driver), pos.z, rows.minZ - ring, rows.maxZ + 1 + ring);
+                if (z == pos.z) return;
+                pos.z = z;
+                cameraPos(driver) = pos;
+                cameraApply(driver);
+            }
+            catch (Exception ex)
+            {
+                cameraPos = null;
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the camera within the ring failed; for this session it may see past the ring north and south of a level. " + ex);
+            }
+        }
+
+#if EH_DEV
+        internal static int DevCameraCalls, DevCameraKept;
+        internal static string DevCameraState()
+        {
+            Map map = Find.CurrentMap;
+            bool banded = map != null && Banded(map, out Stack s) && s.Managed;
+            return $"patched={cameraPos != null} on={on} broken={broken} calls={DevCameraCalls} kept={DevCameraKept} state={Current.ProgramState} scribe={Scribe.mode} "
+                + $"calibrating={calibrating?.Invoke()} managed={banded} presenting={Presenting()} state={HorizonExtensions.StateOf(Owner)} active={map != null && HorizonInfo.IsActive(map)} "
+                + $"band={(map != null ? bandShown(map) : -1)} ground={(map != null ? groundBand(map) : -1)} ring={(map != null ? HorizonInfo.RingWidth(map) : -1)}";
+        }
+#endif
+
+        internal static float KeepWithin(float size, float z, float south, float north)
+        {
+            float lo = south + size, hi = north - size;
+            if (lo > hi) return z;
+            return z < lo ? lo : z > hi ? hi : z;
+        }
 
         private static T Static<T>(Type owner, string name) where T : Delegate
         {

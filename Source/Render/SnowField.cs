@@ -142,6 +142,22 @@ namespace EndlessHorizon
             return 1;
         }
 
+        internal int DrawParts(int index, List<CellRect> parts)
+        {
+            if (index >= shown.Count || !shown[index]) return 0;
+            Bind();
+            int calls = 0;
+            foreach (CellRect part in parts)
+            {
+                if (!partQuads.TryGetValue(part, out Mesh quad)) partQuads[part] = quad = Quad(part.ClipInsideRect(bounds));
+                Graphics.DrawMesh(quad, DrawFrame.Matrix, mat, 0);
+                calls++;
+            }
+            return calls;
+        }
+
+        private readonly Dictionary<CellRect, Mesh> partQuads = new Dictionary<CellRect, Mesh>();
+
         private void Bind()
         {
             if (boundFrame == Time.frameCount) return;
@@ -192,6 +208,8 @@ namespace EndlessHorizon
             foreach (Mesh quad in quads)
                 if (quad != null) UnityEngine.Object.Destroy(quad);
             quads.Clear();
+            foreach (Mesh quad in partQuads.Values) UnityEngine.Object.Destroy(quad);
+            partQuads.Clear();
             UnityEngine.Object.Destroy(mat);
             UnityEngine.Object.Destroy(tex);
         }

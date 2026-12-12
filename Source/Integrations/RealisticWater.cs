@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EndlessHorizon.Api;
@@ -56,6 +57,8 @@ namespace EndlessHorizon
             {
                 builtRef = AccessTools.FieldRefAccess<object, bool>(built);
                 waterRef = AccessTools.FieldRefAccess<object, bool>(water);
+                var bands = AccessTools.Field(compType, "aasbBands");
+                bandsRef = bands?.FieldType == typeof(ValueTuple<int, int>[]) ? AccessTools.FieldRefAccess<object, ValueTuple<int, int>[]>(bands) : null;
                 textureIds = Array.ConvertAll(TextureNames, Shader.PropertyToID);
                 mapSizeId = Shader.PropertyToID("_RRiv_MapSize");
                 if (!HorizonExtensions.RegisterDraw(Owner, "before", Before)) return "registration refused";
@@ -73,6 +76,9 @@ namespace EndlessHorizon
             string river = bank == null ? RealisticWaterRiver.Enable(compType) : "its bank outside is off";
             Detail += river == null ? "; its river outside reads the ring's data" : "; its river outside reads the map's edge (" + river + ")";
             HorizonInfo.Report(Owner, "river data outside", river == null ? RealisticWaterRiver.Detail : "off: " + river);
+            string sheets = bank == null ? RealisticWaterSheets.Enable(compType) : "its bank outside is off";
+            Detail += sheets == null ? "; its sheets continue outside" : "; its sheets outside are off (" + sheets + ")";
+            HorizonInfo.Report(Owner, "sheets outside", sheets == null ? RealisticWaterSheets.Detail : "off: " + sheets);
             return null;
         }
 
@@ -161,6 +167,38 @@ namespace EndlessHorizon
         internal static bool RectangleArea(Map map, FieldShape shape) =>
             HorizonSpace.IsPlayable(map, new IntVec3(0, 0, 0)) && HorizonSpace.IsPlayable(map, new IntVec3(shape.W - 1, 0, 0))
             && HorizonSpace.IsPlayable(map, new IntVec3(0, 0, shape.H - 1)) && HorizonSpace.IsPlayable(map, new IntVec3(shape.W - 1, 0, shape.H - 1));
+
+        private static AccessTools.FieldRef<object, ValueTuple<int, int>[]> bandsRef;
+
+        internal static bool RegionBox(Map map, FieldShape shape, out CellRect box, out CellRect playable)
+        {
+            box = playable = CellRect.Empty;
+            IReadOnlyList<IntVec3> edge = HorizonSpace.BoundaryCells(map);
+            if (edge == null || edge.Count == 0) return false;
+            int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
+            foreach (IntVec3 c in edge)
+            {
+                minX = Math.Min(minX, c.x);
+                minZ = Math.Min(minZ, c.z);
+                maxX = Math.Max(maxX, c.x);
+                maxZ = Math.Max(maxZ, c.z);
+            }
+            playable = CellRect.FromLimits(minX, minZ, maxX, maxZ);
+            box = playable.ExpandedBy(shape.Ring).ClipInsideRect(shape.Bounds);
+            return box.Width > 0 && box.Height > 0;
+        }
+
+        internal static int LiftFor(int mapHeight, int ring, int sz) => sz <= 0 ? 0 : sz * ((mapHeight + ring + 2 + sz - 1) / sz);
+
+        internal static Vector4 LiftedBand(MapComponent comp, int z)
+        {
+            ValueTuple<int, int>[] bands = comp == null || bandsRef == null ? null : bandsRef(comp);
+            if (bands == null || bands.Length <= 1) return Vector4.zero;
+            int height = bands[0].Item2 - bands[0].Item1 + 1, stride = bands[1].Item1 - bands[0].Item1;
+            if (height <= 0 || stride < height) return Vector4.zero;
+            int start = Mathf.Clamp(Mathf.FloorToInt(z / (float)stride), 0, bands.Length - 1) * stride;
+            return start > 0 ? new Vector4(1e6f, start, 2f, 0f) : Vector4.zero;
+        }
 
         internal static Texture2D Clear()
         {

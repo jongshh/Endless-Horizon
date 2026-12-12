@@ -151,14 +151,32 @@ namespace EndlessHorizon
         internal static bool Replace(string owner, string id)
         {
             if (!CanRegister(owner) || id == null || id == owner || Array.IndexOf(Vocabulary.Replacements, id) < 0) return false;
-            if (replacedBy.TryGetValue(id, out string first)) return first == owner;
+            if (replacedBy.TryGetValue(id, out string first)) return first == owner && !layerOf.ContainsKey(id);
             replacedBy.Add(id, owner);
             return true;
         }
 
+        internal static readonly string[] StripIds = { Vocabulary.TerrainSurface, Vocabulary.TerrainSnow };
+
+        private static readonly Dictionary<string, Type> layerOf = new Dictionary<string, Type>(StringComparer.Ordinal);
+
+        internal static bool ReplaceWithLayer(string owner, string id, Type type)
+        {
+            if (!CanRegister(owner) || type == null || Array.IndexOf(StripIds, id) < 0) return false;
+            if (!layerByType.TryGetValue(type, out LayerRegistration layer) || layer.Owner != owner) return false;
+            if (replacedBy.TryGetValue(id, out string first))
+                return first == owner && layerOf.TryGetValue(id, out Type known) && known == type;
+            replacedBy.Add(id, owner);
+            layerOf.Add(id, type);
+            return true;
+        }
+
+        internal static Type LayerOf(string id) => id != null && layerOf.TryGetValue(id, out Type type) ? type : null;
+
         internal static void SetBuiltIn(string id, string state) => builtIn[id] = state;
 
-        private static bool Own(string id) => id == Vocabulary.WaterSurface || id == Vocabulary.WaterDepth || id == Vocabulary.TerrainSurface;
+        private static bool Own(string id) => id == Vocabulary.WaterSurface || id == Vocabulary.WaterDepth || id == Vocabulary.TerrainSurface
+            || id == Vocabulary.TerrainSnow;
 
         private static bool ReplaceableNow(string id) => Own(id)
             || builtIn.TryGetValue(id, out string state) && state == "active" && !failures.ContainsKey(id);

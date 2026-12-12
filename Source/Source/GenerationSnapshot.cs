@@ -117,6 +117,36 @@ namespace EndlessHorizon
             generator.Mutators.RockAt??=(x,z)=>generator.Rocks==null?null:generator.RockAt(x,z);
             foreach (TileMutatorWorker worker in list)
             {
+                IReadOnlyList<string> gap=generator.Mutators.StreamGapBefore(worker);
+#if EH_DEV
+                if (HorizonDebug.SkipStreamSearch) gap=null;
+#endif
+                if (gap!=null)
+                {
+                    var found=new GenerationStreamSearch.Result();
+                    using (IEnumerator<bool> search=GenerationStreamSearch.Find(generator,this,worker,random,found).GetEnumerator())
+                        while (true)
+                        {
+                            bool more;
+                            try { more=search.MoveNext(); }
+                            catch (Exception ex)
+                            {
+                                found.Draws=-1; found.Reason="search failed ("+ex.GetType().Name+")";
+                                Log.Error(HorizonLog.Prefix+"Finding the PostTerrain draws of other mods' tile mutators failed; their patches may not match. "+ex);
+                                break;
+                            }
+                            if (!more) break;
+                            yield return false;
+                        }
+                    string others=string.Join(", ",gap);
+                    generator.Mutators.StreamSearch=(generator.Mutators.StreamSearch==null?"":generator.Mutators.StreamSearch+" | ")+worker.def.defName+": "+found;
+                    if (found.Found)
+                    {
+                        random.Skip(found.Draws);
+                        context.Applied.Add("PostTerrain draws after "+others+": "+found.Draws);
+                    }
+                    else context.Unsupported.Add("PostTerrain random stream after: "+others+" ("+found.Reason+")");
+                }
                 GenerationRiverTerrain river=null;
                 GenerationRiverTerrain.Terrains riverTerrains=null;
                 if (generator.Mutators.PendingRiver(worker))

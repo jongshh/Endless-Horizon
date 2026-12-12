@@ -19,6 +19,7 @@ namespace EndlessHorizon
     {
         internal const string Owner = "realisticwater", Step = Owner + ".bank";
         private const int Block = 32, RowsPerStep = 16, WaitFrames = 600;
+        private const double ReadStepMs = 0.75;
 
         internal static string Detail { get; private set; } = "off: not set up";
         private static bool on, broken;
@@ -34,7 +35,7 @@ namespace EndlessHorizon
         private static FieldInfo infoGraphic, infoMat, infoTex, infoColor;
         private static readonly Dictionary<string, FieldInfo> snapFields = new Dictionary<string, FieldInfo>();
         private static readonly Dictionary<string, FieldInfo> resultFields = new Dictionary<string, FieldInfo>();
-        private static int fieldId, cellsId, bedId, seaId, toxId, tintId, sizeId;
+        private static int fieldId, cellsId, bedId, seaId, toxId, tintId, sizeId, bandId;
 
         private static readonly (string name, Type type)[] SnapNeeds =
         {
@@ -75,6 +76,7 @@ namespace EndlessHorizon
                 toxId = Shader.PropertyToID("_RRiv_Tox");
                 tintId = Shader.PropertyToID("_RRiv_StoneTint");
                 sizeId = Shader.PropertyToID("_RRiv_MapSize");
+                bandId = Shader.PropertyToID("_RRiv_BandInfo");
                 if (!HorizonExtensions.RegisterBuildStep(Owner, Step, BuildSteps, new[] { "terrain.base" })
                     || !HorizonExtensions.RegisterDraw(Owner, "afterTerrain", Draw))
                 {
@@ -159,6 +161,8 @@ namespace EndlessHorizon
             internal Texture2D[] Textures = new Texture2D[0];
             internal Material Material;
             internal int MinX, MinZ, Painted, Quads;
+            internal int Lift, PlayMinZ;
+            internal Vector4 Band = new Vector4(float.NaN, 0f, 0f, 0f);
 
             internal void Destroy()
             {
@@ -188,6 +192,10 @@ namespace EndlessHorizon
         {
             internal object Input;
             internal int Sx, Sz, MinX, MinZ, W, H, Generation;
+            internal int Lift, PlayMinZ;
+            internal bool[] Shown;
+            internal HashSet<TerrainDef> RiverDefs;
+            internal readonly List<RealisticWaterRiver.OverlayPart> Overlay = new List<RealisticWaterRiver.OverlayPart>();
             internal TerrainDef[] Top, Base;
             internal bool[] Foundation, Edifice, Polluted, Floored, Frozen;
             internal bool River, Tide;
@@ -205,50 +213,64 @@ namespace EndlessHorizon
             internal int Painted, Quads;
             internal int StoneOutside, StoneInside, PaintedInside;
             internal double WorkerMs;
+            internal RealisticWaterSheets.Input SheetsIn;
+            internal RealisticWaterSheets.Output Sheets;
+            internal Exception SheetsError;
+            internal double SheetsMs;
         }
 
         private static IEnumerable<bool> BuildSteps(Map map)
         {
             if (!on || broken || !Compat_RealisticWater.Presenting())
             {
-                Made(map, null, null);
+                Made(map, null, null, null);
                 yield break;
             }
             MapComponent comp = Compat_RealisticWater.CompOf(map);
             if (comp == null)
             {
-                Made(map, null, null);
+                Made(map, null, null, null);
                 yield break;
             }
             RealisticWaterRiver.Adopt(map);
             MapWork w = works.GetValue(map, _ => new MapWork());
             Bank kept = banks.Latest(map);
             RealisticWaterRiver.Rivers keptRivers = RealisticWaterRiver.Results.Latest(map);
+            RealisticWaterSheets.Sheets keptSheets = RealisticWaterSheets.Results.Latest(map);
             if (!Compat_RealisticWater.Built(comp))
             {
                 w.WaitingForRw = true;
-                Made(map, kept, keptRivers);
+                Made(map, kept, keptRivers, keptSheets);
                 Report(map, "waiting for Realistic Water's first build of the map");
                 yield break;
             }
             w.WaitingForRw = false;
             if (!Compat_RealisticWater.HasWater(comp))
             {
-                Made(map, null, null);
+                Made(map, null, null, null);
                 Report(map, "Realistic Water found no water on the map: no bank of its own to continue");
                 yield break;
             }
             FieldShape shape = FieldShape.Of(map);
-            if (shape.W <= 0 || shape.H <= 0 || shape.Ring <= 0 || !Compat_RealisticWater.RectangleArea(map, shape))
+            if (shape.W <= 0 || shape.H <= 0 || shape.Ring <= 0)
             {
-                Made(map, null, null);
-                Report(map, "left out: the playable area is not the map's rectangle");
+                Made(map, null, null, null);
+                Report(map, "left out: no ring");
+                yield break;
+            }
+            CellRect box = shape.Bounds, playable = CellRect.Empty;
+            bool region = !Compat_RealisticWater.RectangleArea(map, shape);
+            if (region && !Compat_RealisticWater.RegionBox(map, shape, out box, out playable))
+            {
+                Made(map, null, null, null);
+                Report(map, "left out: no playable area");
                 yield break;
             }
 
             Job done = w.Done;
             w.Done = null;
-            if (done != null && done.MinX == shape.Bounds.minX && done.MinZ == shape.Bounds.minZ && done.Sx == shape.Bounds.Width && done.Sz == shape.Bounds.Height)
+            if (done != null && done.MinX == box.minX && done.MinZ == box.minZ && done.Sx == box.Width && done.Sz == box.Height
+                && (done.Shown != null) == region)
             {
                 foreach (bool step in Finish(map, done)) yield return step;
                 yield break;
@@ -258,7 +280,7 @@ namespace EndlessHorizon
             var holder = new Job[1];
             double longest = 0, total = 0;
             int stepNo = 0, longestNo = -1, longestGc = 0;
-            using (IEnumerator<bool> read = Read(map, comp, shape, holder).GetEnumerator())
+            using (IEnumerator<bool> read = Read(map, comp, shape, box, region ? playable.minZ : -1, holder).GetEnumerator())
             {
                 while (true)
                 {
@@ -272,7 +294,7 @@ namespace EndlessHorizon
                     catch (Exception ex)
                     {
                         Fail("reading the ring for its build", ex);
-                        Made(map, kept, keptRivers);
+                        Made(map, kept, keptRivers, keptSheets);
                         yield break;
                     }
                     double ms = clock.Elapsed.TotalMilliseconds;
@@ -297,13 +319,14 @@ namespace EndlessHorizon
             job.Generation = ++w.Generation;
             w.RunningJob = job;
             w.Running = Task.Run(() => Work(job));
-            Made(map, kept, keptRivers);
+            Made(map, kept, keptRivers, keptSheets);
         }
 
-        private static void Made(Map map, Bank bank, RealisticWaterRiver.Rivers rivers)
+        private static void Made(Map map, Bank bank, RealisticWaterRiver.Rivers rivers, RealisticWaterSheets.Sheets sheets)
         {
             banks.Made(map, bank);
             RealisticWaterRiver.Results.Made(map, rivers);
+            RealisticWaterSheets.Results.Made(map, sheets);
         }
 
         private static IEnumerable<bool> Finish(Map map, Job job)
@@ -319,7 +342,10 @@ namespace EndlessHorizon
             RealisticWaterRiver.Rivers rivers = null;
             if (job.AnyWater && job.RiverPx != null && RealisticWaterRiver.On)
             {
-                rivers = new RealisticWaterRiver.Rivers { W = job.W, H = job.H, Sx = job.Sx, Sz = job.Sz };
+                rivers = new RealisticWaterRiver.Rivers
+                {
+                    W = job.W, H = job.H, Sx = job.Sx, Sz = job.Sz, Region = job.Shown != null, Lift = job.Lift, PlayMinZ = job.PlayMinZ,
+                };
                 bool whole = false;
                 try
                 {
@@ -332,6 +358,13 @@ namespace EndlessHorizon
                         Lap();
                         yield return false;
                     }
+                    if (rivers.Region)
+                        foreach (double ms in RealisticWaterRiver.MakeOverlay(rivers, job.Overlay))
+                        {
+                            total += ms;
+                            longest = Math.Max(longest, ms);
+                            yield return false;
+                        }
                     whole = true;
                 }
                 finally
@@ -341,13 +374,24 @@ namespace EndlessHorizon
             }
             RealisticWaterRiver.Results.Made(map, rivers);
             double riverMs = total;
+            RealisticWaterSheets.Sheets sheets = null;
+            if (job.SheetsError != null) RealisticWaterSheets.Fail("its sheets over the ring", job.SheetsError);
+            else if (job.Sheets != null && RealisticWaterSheets.On)
+            {
+                var holder = new RealisticWaterSheets.Sheets[1];
+                foreach (bool step in RealisticWaterSheets.Make(map, job.Sheets, job.SheetsIn, job.SheetsMs, job.ReadSteps, job.ReadLongestMs, holder))
+                    yield return step;
+                sheets = holder[0];
+                yield return false;
+            }
+            RealisticWaterSheets.Results.Made(map, sheets);
             if (!job.AnyWater || job.Painted == 0)
             {
                 banks.Made(map, null);
                 Report(map, $"no bank outside (worker {N(job.WorkerMs)} ms)" + RiverNote(rivers, job, riverMs));
                 yield break;
             }
-            var bank = new Bank { MinX = job.MinX, MinZ = job.MinZ, Painted = job.Painted, Quads = job.Quads };
+            var bank = new Bank { MinX = job.MinX, MinZ = job.MinZ, Painted = job.Painted, Quads = job.Quads, Lift = job.Lift, PlayMinZ = job.PlayMinZ };
             bool handed = false;
             try
             {
@@ -358,7 +402,7 @@ namespace EndlessHorizon
                 material.name = "EndlessHorizon_RW_Bank";
                 material.renderQueue = template.renderQueue;
                 bank.Material = material;
-                material.SetVector(sizeId, new Vector4(job.Sx, job.Sz, 1f / job.Sx, 1f / job.Sz));
+                material.SetVector(sizeId, new Vector4(job.Sx, job.Sz + job.Lift, 1f / job.Sx, 1f / job.Sz));
                 Lap();
                 yield return false;
                 foreach ((int id, Color32[] px, string name, FilterMode filter) in new[]
@@ -369,7 +413,7 @@ namespace EndlessHorizon
                 })
                 {
                     clock.Restart();
-                    Texture2D t = px == null ? null : Texture(name, job.Sx, job.Sz, px, filter);
+                    Texture2D t = px == null ? null : Texture(name, job.Sx, job.Sz, px, filter, job.Lift > 0);
                     if (t != null) textures.Add(t);
                     bank.Textures = textures.ToArray();
                     material.SetTexture(id, t != null ? (Texture)t : Compat_RealisticWater.Clear());
@@ -416,15 +460,20 @@ namespace EndlessHorizon
         }
 
         private static string RiverNote(RealisticWaterRiver.Rivers rivers, Job job, double ms) => rivers == null ? ""
-            : $"; river data {rivers.Made} textures (worker {N(job.RiverMs)} ms, textures {N(ms)} ms)";
+            : $"; river data {rivers.Made} textures (worker {N(job.RiverMs)} ms, textures {N(ms)} ms)"
+            + (rivers.Region ? $"; a level band's ring: lifted {rivers.Lift} cells, its river in {rivers.Overlay.Count} pieces of its own "
+                + $"({rivers.OverlayQuads} quads, {rivers.OverlayFans} fans)" : "");
 
-        private static IEnumerable<bool> Read(Map map, MapComponent comp, FieldShape shape, Job[] made)
+        private static IEnumerable<bool> Read(Map map, MapComponent comp, FieldShape shape, CellRect b, int playMinZ, Job[] made)
         {
-            CellRect b = shape.Bounds;
             int sx = b.Width, sz = b.Height, n = sx * sz;
+            bool region = playMinZ >= 0;
             var job = new Job
             {
                 Sx = sx, Sz = sz, MinX = b.minX, MinZ = b.minZ, W = shape.W, H = shape.H,
+                Lift = region ? Compat_RealisticWater.LiftFor(shape.H, shape.Ring, sz) : 0, PlayMinZ = Math.Max(playMinZ, 0),
+                Shown = region ? new bool[n] : null,
+                RiverDefs = region && RealisticWaterRiver.On ? RealisticWaterRiver.RiverDefSet() : null,
                 Top = new TerrainDef[n], Base = new TerrainDef[n],
                 Foundation = new bool[n], Edifice = new bool[n], Polluted = new bool[n], Floored = new bool[n], Frozen = new bool[n],
                 River = RealisticWaterRiver.On, Tide = RealisticWaterRiver.Tide(comp),
@@ -438,8 +487,11 @@ namespace EndlessHorizon
             var rowRock = new float[sx];
             var rowPol = new float[sx];
             var rowIce = new float[sx];
+            float[] rowShown = region ? new float[sx] : null;
             var seen = new List<TerrainDef> { TerrainDefOf.Gravel, TerrainDefOf.Sand };
             var known = new HashSet<TerrainDef>(seen);
+            RealisticWaterSheets.Input sheets = RealisticWaterSheets.Begin(sx, n);
+            var rows = Stopwatch.StartNew();
             for (int z = 0; z < sz; z++)
             {
                 var row = new CellRect(b.minX, b.minZ + z, sx, 1);
@@ -455,15 +507,22 @@ namespace EndlessHorizon
                 ProbeSlow("surface.polluted", z, probe);
                 ok = ok && HorizonWorld.Copy(map, "surface.frozen", row, rowIce);
                 ProbeSlow("surface.frozen", z, probe);
+                ok = ok && (rowShown == null || HorizonWorld.Copy(map, "space.outside", row, rowShown));
                 if (!ok)
 #else
                 if (!HorizonWorld.CopyTerrain(map, "terrain.top", row, rowTop) || !HorizonWorld.CopyTerrain(map, "terrain.base", row, rowBase)
                     || !HorizonWorld.Copy(map, "surface.rock", row, rowRock) || !HorizonWorld.Copy(map, "surface.polluted", row, rowPol)
-                    || !HorizonWorld.Copy(map, "surface.frozen", row, rowIce))
+                    || !HorizonWorld.Copy(map, "surface.frozen", row, rowIce)
+                    || rowShown != null && !HorizonWorld.Copy(map, "space.outside", row, rowShown))
 #endif
                     throw new InvalidOperationException("the ring could not be read");
-                ReadRow(map, job, shape, z, rowTop, rowBase, rowRock, rowPol, rowIce, rock, known, seen);
-                if (z % RowsPerStep == RowsPerStep - 1) yield return false;
+                ReadRow(map, job, shape, z, rowTop, rowBase, rowRock, rowPol, rowIce, rowShown, rock, known, seen);
+                if (sheets != null && !RealisticWaterSheets.ReadRow(map, sheets, row, z * sx)) sheets = null;
+                if (z % RowsPerStep == RowsPerStep - 1 || rows.Elapsed.TotalMilliseconds > ReadStepMs)
+                {
+                    yield return false;
+                    rows.Restart();
+                }
             }
 
             var info = (IDictionary)Activator.CreateInstance(snapFields["matInfo"].FieldType);
@@ -480,6 +539,7 @@ namespace EndlessHorizon
                 if (t == null || info.Contains(t)) continue;
                 bool blended = blend(t, out TerrainDef ba, out TerrainDef bb);
                 job.Blends[t] = blended;
+                RealisticWaterSheets.Note(sheets, t, blended, ba, bb);
                 if (blended)
                 {
                     if (ba != null && known.Add(ba)) seen.Add(ba);
@@ -499,6 +559,11 @@ namespace EndlessHorizon
             }
             foreach ((TerrainDef top, TerrainDef bas) in new List<(TerrainDef, TerrainDef)>(job.WaterLaid.Keys))
                 job.WaterLaid[(top, bas)] = top == bas || iceOver(top, bas) || highRiver(top) || waterFloor(top, bas);
+            if (sheets != null)
+            {
+                RealisticWaterSheets.Close(sheets, iceOver, waterFloor, BlendOf, job.WaterLaid.Keys);
+                job.SheetsIn = sheets.Failed ? null : sheets;
+            }
             yield return false;
 
             object input = Activator.CreateInstance(snapType);
@@ -526,8 +591,14 @@ namespace EndlessHorizon
             made[0] = job;
         }
 
+        private static (bool, TerrainDef, TerrainDef) BlendOf(TerrainDef t)
+        {
+            bool blended = blend(t, out TerrainDef a, out TerrainDef b);
+            return (blended, a, b);
+        }
+
         private static void ReadRow(Map map, Job job, FieldShape shape, int z, TerrainDef[] rowTop, TerrainDef[] rowBase,
-            float[] rowRock, float[] rowPol, float[] rowIce, bool[] rock, HashSet<TerrainDef> known, List<TerrainDef> seen)
+            float[] rowRock, float[] rowPol, float[] rowIce, float[] rowShown, bool[] rock, HashSet<TerrainDef> known, List<TerrainDef> seen)
         {
             int sx = job.Sx, mz = job.MinZ + z;
             TerrainGrid grid = map.terrainGrid;
@@ -542,7 +613,8 @@ namespace EndlessHorizon
                 job.Base[i] = bas;
                 if (known.Add(top)) seen.Add(top);
                 if (bas != top && known.Add(bas)) seen.Add(bas);
-                if (mx >= 0 && mz >= 0 && mx < shape.W && mz < shape.H)
+                bool shown = rowShown != null && (job.Shown[i] = rowShown[x] >= 0.5f);
+                if (mx >= 0 && mz >= 0 && mx < shape.W && mz < shape.H && !shown)
                 {
                     int c = indices.CellToIndex(mx, mz);
                     job.Foundation[i] = grid.FoundationAt(c) != null;
@@ -663,7 +735,7 @@ namespace EndlessHorizon
                         int run = -1;
                         for (int x = bx; x <= xEnd; x++)
                         {
-                            bool lay = x < xEnd && paint[z * job.Sx + x] && Outside(job, x, z);
+                            bool lay = x < xEnd && paint[z * job.Sx + x] && Outside(job, x, z) && (job.Lift == 0 || z > 0);
                             if (lay)
                             {
                                 if (run < 0) run = x;
@@ -674,10 +746,11 @@ namespace EndlessHorizon
                             verts = verts ?? new List<Vector3>();
                             tris = tris ?? new List<int>();
                             int v = verts.Count;
-                            verts.Add(new Vector3(run, job.Y, z));
-                            verts.Add(new Vector3(run, job.Y, z + 1));
-                            verts.Add(new Vector3(x, job.Y, z + 1));
-                            verts.Add(new Vector3(x, job.Y, z));
+                            int lz = z + job.Lift;
+                            verts.Add(new Vector3(run, job.Y, lz));
+                            verts.Add(new Vector3(run, job.Y, lz + 1));
+                            verts.Add(new Vector3(x, job.Y, lz + 1));
+                            verts.Add(new Vector3(x, job.Y, lz));
                             tris.AddRange(new[] { v, v + 1, v + 2, v, v + 2, v + 3 });
                             job.Quads++;
                             minX = Math.Min(minX, run);
@@ -694,7 +767,22 @@ namespace EndlessHorizon
             {
                 var river = Stopwatch.StartNew();
                 job.RiverPx = RiverData(job, kind, Get<Color32[]>("pv"), Get<float>("plumeReach"));
+                if (job.RiverDefs != null) RealisticWaterRiver.OverlayParts(job.Top, job.Shown, job.RiverDefs, job.Sx, job.Sz, job.MinX, job.MinZ, job.Lift, job.Overlay);
                 job.RiverMs = river.Elapsed.TotalMilliseconds;
+            }
+            if (job.SheetsIn != null)
+            {
+                var sheets = Stopwatch.StartNew();
+                try
+                {
+                    job.Sheets = RealisticWaterSheets.Work(job.SheetsIn, job.Top, job.Base, job.Foundation, job.Polluted, marsh,
+                        job.Sx, job.Sz, job.MinX, job.MinZ, job.W, job.H, job.Lift, job.PlayMinZ);
+                }
+                catch (Exception ex)
+                {
+                    job.SheetsError = ex;
+                }
+                job.SheetsMs = sheets.Elapsed.TotalMilliseconds;
             }
             job.WorkerMs = clock.Elapsed.TotalMilliseconds;
         }
@@ -767,7 +855,7 @@ namespace EndlessHorizon
                 if (water && job.Polluted[i]) tox[i].r = 255;
                 if (shore != null) shore[i] = new Color32(job.Field[i].r, job.Field[i].r, 0, 0);
             }
-            int rx = -job.MinX, rz = -job.MinZ;
+            int rx = TurnOf(job.MinX, sx), rz = TurnOf(job.MinZ, sz);
             return new[]
             {
                 Turn(job.Field, sx, sz, rx, rz), Turn(flow, sx, sz, rx, rz), Turn(plume, sx, sz, rx, rz), Turn(job.Sea, sx, sz, rx, rz),
@@ -790,6 +878,8 @@ namespace EndlessHorizon
             return dst;
         }
 
+        internal static int TurnOf(int min, int size) => size <= 0 ? 0 : ((-min) % size + size) % size;
+
         private static byte Byte(float v) => (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
 
         private static Texture2D RiverTexture(int i, int w, int h, Color32[] px)
@@ -808,17 +898,18 @@ namespace EndlessHorizon
 
         private static bool Outside(Job job, int x, int z)
         {
+            if (job.Shown != null) return job.Shown[z * job.Sx + x];
             int mx = x + job.MinX, mz = z + job.MinZ;
             return mx < 0 || mz < 0 || mx >= job.W || mz >= job.H;
         }
 
-        private static Texture2D Texture(string name, int w, int h, Color32[] px, FilterMode filter)
+        private static Texture2D Texture(string name, int w, int h, Color32[] px, FilterMode filter, bool lifted)
         {
             var t = new Texture2D(w, h, TextureFormat.RGBA32, false, true)
             {
                 name = "EndlessHorizon_RW_" + name,
                 hideFlags = HideFlags.DontSave,
-                wrapMode = TextureWrapMode.Clamp,
+                wrapMode = lifted ? TextureWrapMode.Repeat : TextureWrapMode.Clamp,
                 filterMode = filter,
             };
             t.SetPixels32(px);
@@ -831,24 +922,41 @@ namespace EndlessHorizon
             if (!on || broken) return;
             if (works.TryGetValue(map, out MapWork w)) Follow(map, w);
             Bank bank = banks.Current(map);
-            if (bank == null || map != Find.CurrentMap || HorizonView.DrawingLevel > 0 || !Compat_RealisticWater.Presenting()) return;
+            bool sheets = RealisticWaterSheets.Showing(map);
+            bool river = RealisticWaterRiver.Overlaying(map);
+            if (bank == null && !sheets && !river || map != Find.CurrentMap || !Compat_RealisticWater.Presenting()) return;
 #if EH_DEV
-            if (Compat_RealisticWater.Off || Hidden) return;
+            if (Compat_RealisticWater.Off) return;
+            if (Hidden) bank = null;
 #endif
             MapComponent comp = Compat_RealisticWater.CompOf(map);
             if (comp == null || !Compat_RealisticWater.Built(comp) || !Compat_RealisticWater.HasWater(comp)) return;
-            try
+            if (river) RealisticWaterRiver.DrawOverlay(map, view, comp);
+            if (bank != null)
             {
-                CellRect seen = view.ExpandedBy(2);
-                IntVec3 shift = HorizonView.DrawingShift;
-                Matrix4x4 at = Matrix4x4.Translate(new Vector3(bank.MinX + shift.x, 0f, bank.MinZ + shift.z));
-                foreach (Bank.Piece p in bank.Pieces)
-                    if (p.Rect.Overlaps(seen)) Graphics.DrawMesh(p.Mesh, at, bank.Material, 0);
+                try
+                {
+                    CellRect seen = view.ExpandedBy(2);
+                    IntVec3 shift = HorizonView.DrawingShift;
+                    if (bank.Lift > 0)
+                    {
+                        Vector4 band = Compat_RealisticWater.LiftedBand(comp, bank.PlayMinZ + shift.z);
+                        if (band != bank.Band)
+                        {
+                            bank.Material.SetVector(bandId, band);
+                            bank.Band = band;
+                        }
+                    }
+                    Matrix4x4 at = Matrix4x4.Translate(new Vector3(bank.MinX + shift.x, 0f, bank.MinZ - bank.Lift + shift.z));
+                    foreach (Bank.Piece p in bank.Pieces)
+                        if (p.Rect.Overlaps(seen)) Graphics.DrawMesh(p.Mesh, at, bank.Material, 0);
+                }
+                catch (Exception ex)
+                {
+                    Fail("drawing its bank outside", ex);
+                }
             }
-            catch (Exception ex)
-            {
-                Fail("drawing its bank outside", ex);
-            }
+            if (sheets) RealisticWaterSheets.Draw(map, view, comp);
         }
 
         private static void Follow(Map map, MapWork w)
@@ -884,11 +992,13 @@ namespace EndlessHorizon
             if (id == Step)
             {
                 RealisticWaterRiver.Shown(map);
+                RealisticWaterSheets.Shown(map);
                 banks.Shown(map);
             }
             else if (id == "disposed")
             {
                 RealisticWaterRiver.Disposed(map);
+                RealisticWaterSheets.Disposed(map);
                 banks.Disposed(map);
                 works.Remove(map);
             }

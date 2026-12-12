@@ -112,6 +112,7 @@ namespace EndlessHorizon
             SetMode(shoreApi != null
                 ? "provider mode (WavesApi " + shoreApi.Version + "): Waves asks EH about the sea past the map edge"
                 : "legacy mode (" + legacyWhy + ")");
+            Compat_WavesSeaLife.Enable(harmony, shoreApi != null);
             return null;
         }
 
@@ -130,6 +131,9 @@ namespace EndlessHorizon
                 || !HorizonExtensions.RegisterScope(Owner, ShoreScope, EnterShore)
                 || !HorizonExtensions.RegisterLayer(Owner, layerType, new[] { ShoreScope }, Wanted, joinMapEdge: true, callDrawLayer: false)
                 || !HorizonExtensions.RegisterDraw(Owner, "before", BeforeDraw)) return "Section layout changed";
+            MethodInfo frame = AccessTools.Method(AccessTools.TypeByName("RimWorldWaves.WaveMaterials"), "FrameUpdate", new[] { typeof(Map) });
+            waveFrame = frame != null && frame.IsStatic ? (Action<Map>)Delegate.CreateDelegate(typeof(Action<Map>), frame) : null;
+            if (waveFrame == null) HorizonInfo.Report(Owner, "animation", "not recognised: outside surf moves only while the map's own surf is in view");
             RegisterValue("kind", (o, i) => o.Kind[i]);
             RegisterValue("shoreDistance", (o, i) => o.Signed[i]);
             RegisterValue("calm", (o, i) => o.Calm[i]);
@@ -932,6 +936,13 @@ namespace EndlessHorizon
             return watch.Answer;
         }
 
+        internal static OutsideShore SeaLifeField(Map map)
+        {
+            if (shoreApi == null) return null;
+            OutsideShore o = Answering(map);
+            return o != null && o.Map == map ? o : null;
+        }
+
         private static bool Serves(Map map)
         {
             if (shoreApi == null) return false;
@@ -1220,8 +1231,20 @@ namespace EndlessHorizon
             }
         }
 
+        private static Action<Map> waveFrame;
+
         private static void BeforeDraw(Map map, CellRect view)
         {
+            if (waveFrame != null && shores.Current(map) != null)
+            {
+                try { waveFrame(map); }
+                catch (Exception ex)
+                {
+                    waveFrame = null;
+                    Log.Error(IntegrationLog.Prefix + "Waves outside: moving its materials failed; outside surf now moves only with the map's. " + ex);
+                }
+            }
+            Compat_WavesSeaLife.Frame(map, view);
             if (glowLayers.TryGetValue(map, out MapGlow glow))
             {
                 bool on = GlowingNow();

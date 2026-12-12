@@ -155,6 +155,48 @@ namespace EndlessHorizon
             return found.x != int.MinValue;
         }
 
+        private byte[] over;
+        private int overCap;
+
+        internal IEnumerable<bool> OverSteps(int reach)
+        {
+            if (playable == null) yield break;
+            int cap = Math.Min(255, reach + 1);
+            var d = new byte[W * H];
+            int At(int x, int z) => x < 0 || z < 0 || x >= W || z >= H ? cap : d[z * W + x];
+            for (int z = 0; z < H; z++)
+            {
+                for (int x = 0; x < W; x++)
+                    d[z * W + x] = (byte)(!playable[z * W + x] ? 0
+                        : Math.Min(cap, 1 + Math.Min(Math.Min(At(x - 1, z), At(x, z - 1)), Math.Min(At(x - 1, z - 1), At(x + 1, z - 1)))));
+                if ((z & 63) == 63) yield return false;
+            }
+            for (int z = H - 1; z >= 0; z--)
+            {
+                for (int x = W - 1; x >= 0; x--)
+                {
+                    int i = z * W + x;
+                    if (d[i] == 0) continue;
+                    d[i] = (byte)Math.Min(d[i], 1 + Math.Min(Math.Min(At(x + 1, z), At(x, z + 1)), Math.Min(At(x + 1, z + 1), At(x - 1, z + 1))));
+                }
+                if ((z & 63) == 0) yield return false;
+            }
+            overCap = cap;
+            over = d;
+        }
+
+        internal int OverInward(int x, int z)
+        {
+            if (over == null || !OnMap(x, z)) return int.MaxValue;
+            int best = overCap;
+            for (int cz = z - 1; cz <= z; cz++)
+                for (int cx = x - 1; cx <= x; cx++)
+                    if (cx >= 0 && cz >= 0 && cx < W && cz < H) best = Math.Min(best, over[cz * W + cx]);
+            return best >= overCap ? int.MaxValue : best;
+        }
+
+        internal bool OverNear(int x, int z) => over != null && x >= 0 && z >= 0 && x < W && z < H && over[z * W + x] < overCap;
+
         internal IntVec3 ClampToBounds(int x, int z) =>
             new IntVec3(Mathf.Clamp(x, Bounds.minX, Bounds.maxX), 0, Mathf.Clamp(z, Bounds.minZ, Bounds.maxZ));
     }

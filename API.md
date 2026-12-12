@@ -5,6 +5,9 @@
 **v2, from 1.0.0.8.** Adds `HorizonView.DrawLevel`, `DrawingShift`, `DrawingLevel` and `HorizonInfo.LevelCount`, for
 maps whose levels lie in one map. Nothing of v1 changed. `HorizonInfo.Version` is 2.
 
+**v3, from 1.0.1.** Adds `HorizonExtensions.ReplaceWithLayer`, `HorizonInfo.ThingsShown`, `HorizonView.PrintingCell` and
+the replacement ID `terrain.snow`. Nothing of v1 or v2 changed. `HorizonInfo.Version` is 3.
+
 Endless Horizon (EH) draws the land past the map edge. That land is a picture: no cells, things or pawns exist there. The
 one thing EH keeps in a save is the roads a player drew outside with Horizon Painter (an experimental setting, from
 1.0.0.9), as one value of the map. This API lets your mod read that land as if it were part of the map, draw your own
@@ -76,8 +79,8 @@ Registration closes when the first ring of any map starts to build, for the rest
 
 ### Checking what is there
 
-- `HorizonInfo.Version` is `1` for this API. It never goes down. A member added later is there when `Version` is at least
-  the version that added it.
+- `HorizonInfo.Version` is `3` from 1.0.1 (`2` from 1.0.0.8, `1` before). It never goes down. A member added later is
+  there when `Version` is at least the version that added it.
 - `HorizonInfo.Has(id)` tells whether a channel, scope, replacement ID or draw stage is available right now.
 - Check these, not EH's release number.
 
@@ -260,6 +263,15 @@ HorizonExtensions.Replace(Owner, "livingwaters");   // you draw Living Waters' w
 EH stops drawing that presentation but keeps deciding the land and keeps serving its channels. The first mod to replace
 an ID gets it. The player sees the replacement in EH's settings and can undo it; `StateOf(id)` tells you which.
 
+For the ground and the snow, which EH draws strip by strip (`terrain.surface`, `terrain.snow`), v3 adds
+`ReplaceWithLayer`: only the strips where your layer of that type is made and visible right now are yours. Use it when you
+register more than one layer, or when the player can switch your look off while the game runs.
+
+```csharp
+HorizonExtensions.RegisterLayer(Owner, typeof(SectionLayer_MySnow), null, Wanted, false, false);
+HorizonExtensions.ReplaceWithLayer(Owner, "terrain.snow", typeof(SectionLayer_MySnow));
+```
+
 ### Several maps on one screen, or a non-rectangular map
 
 ```csharp
@@ -287,13 +299,14 @@ Namespace `EndlessHorizon.Api`: five static classes, game and BCL types only.
 
 | Member | Meaning |
 |---|---|
-| `int Version { get; }` | `2` from 1.0.0.8, `1` before. Never goes down. |
+| `int Version { get; }` | `3` from 1.0.1, `2` from 1.0.0.8, `1` before. Never goes down. |
 | `bool Has(string id)` | The channel, scope, replacement ID or draw stage exists and has not failed. A replaced or restored presentation still counts. |
 | `bool IsActive(Map map)` | EH draws this map. |
 | `bool IsBuilt(Map map)` | A complete ring exists. |
 | `bool IsBuilding(Map map)` | EH is running a build step or regenerating a registered layer for a ring of this map that is not on screen yet. True only inside those callbacks, not for the whole background build. Answer from pending while true. |
 | `int RingWidth(Map map)` | Ring width in cells, `0` when not active. |
 | `int LevelCount(Map map)` | v2. Levels above the playable area EH can show with `HorizonView.DrawLevel`. From 1.0.0.8, As above, So below II maps; `0` for others. |
+| `bool ThingsShown(Map map)` | v3. EH draws plants, rocks and mountains outside this map. False when the player switched them off in EH's settings. Queries and channels answer the same either way. A change arrives as `settings`. |
 | `int FogStart(Map map)` | Cells past the edge where the fog starts to thicken. |
 | `bool FogShown(Map map)` | The edge fog is drawn. If false, something must cover the void past the ring. |
 | `int Revision(Map map, string channel)` | Goes up after a change of that channel is on screen. `-1` for an unknown channel. |
@@ -363,6 +376,7 @@ Namespace `EndlessHorizon.Api`: five static classes, game and BCL types only.
 | `IDisposable Enter(Map map, string scope)` | Enter a scope; `null` if unavailable. `using` accepts `null`. |
 | `bool RegisterDraw(string owner, string stage, Action<Map, CellRect> draw)` | A callback in one draw stage. |
 | `bool Replace(string owner, string id)` | Take over a presentation. First owner wins. |
+| `bool ReplaceWithLayer(string owner, string id, Type sectionLayerType)` | v3. `Replace` for `terrain.surface` or `terrain.snow`, counting only the strips where your registered layer of that type is made and `Visible` now. Register the layer first. |
 | `string StateOf(string id)` | `absent`, `active`, `unrecognized`, `failed`, `replaced:<owner>` or `restored` (undone by the player). |
 
 `RegisterLayer`:
@@ -409,6 +423,7 @@ Stages order the submission of draw calls; what ends up on top is still decided 
 | `bool DrawLevel(Map map, CellRect view, int level, int shiftZ)` | v2. Like `Draw`, for a map whose levels lie in one map: the ring of `level` (0 is the playable area's own, 1 to `LevelCount` the ones above), moved `shiftZ` cells along z to where that level lies. Covers the map's own drawing around it. Do not call it for levels below. |
 | `IntVec3 DrawingShift { get; }` | v2. `(0, 0, shiftZ)` during a `DrawLevel`, else zero. Draw callbacks and `callDrawLayer` layers add it to what they draw. |
 | `int DrawingLevel { get; }` | v2. The level being drawn: `0` for `Draw`, `-1` when EH is not drawing. |
+| `IntVec3 PrintingCell { get; }` | v3. While EH prints a copy of one of the map's plants or rocks outside (the real thing, so its `Position` is inside the map): the outside cell. Otherwise `IntVec3.Invalid`. For patches of `Print`. |
 
 If you stop calling `Draw`, that map shows nothing from EH and its ring stays as it was. Turn external drawing off to
 hand the map back.
@@ -479,6 +494,7 @@ Only while that integration is on (`Has` is true). Values mean what that mod's i
 | `water.surface` | EH's outside water surface meshes. |
 | `water.depth` | EH's outside water depth pass. |
 | `terrain.surface` | EH's outside ground: its terrain meshes, the blend along the map edge and its water depth pass, on the strips where the replacing owner's registered layers are made (their `wanted` returned true). Elsewhere EH draws its own ground. From 1.0.0.7. |
+| `terrain.snow` | EH's outside snow, on the strips where the replacing owner's registered layers are made. Elsewhere EH draws its own snow. `surface.snow` keeps EH's values. From 1.0.1. |
 
 ---
 

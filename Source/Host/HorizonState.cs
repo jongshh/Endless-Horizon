@@ -530,9 +530,29 @@ namespace EndlessHorizon
         }
 
         private string groundOwner;
+        private string snowOwner;
+        private Type groundLayer, snowLayer;
         private Predicate<CellRect> ownGround;
 
-        private bool OwnGround(CellRect strip) => !extensions.Covers(groundOwner, strip);
+        private bool OwnGround(CellRect strip) => !extensions.Covers(groundOwner, groundLayer, strip);
+
+        private SnowShare SnowShareOf(string owner, CellRect block, List<CellRect> own)
+        {
+            own.Clear();
+            stripsByBlock ??= StripsByBlock(Domain.StripRects(Section.Size));
+            if (!stripsByBlock.TryGetValue((block.minX, block.minZ), out List<CellRect> strips)) return SnowShare.All;
+            int covered = 0;
+            foreach (CellRect strip in strips)
+            {
+                if (extensions.Covers(owner, snowLayer, strip)) covered++;
+                else own.Add(strip);
+            }
+            return covered == 0 ? SnowShare.All : own.Count == 0 ? SnowShare.None : SnowShare.Some;
+        }
+
+        private enum SnowShare { All, None, Some }
+
+        private readonly List<CellRect> snowParts = new List<CellRect>();
 
         public void RequestRefresh()
         {
@@ -1166,6 +1186,9 @@ namespace EndlessHorizon
             bool waterSurface = !ExtensionRegistry.IsReplaced(Vocabulary.WaterSurface);
             bool waterDepth = !ExtensionRegistry.IsReplaced(Vocabulary.WaterDepth);
             groundOwner = ExtensionRegistry.ReplacerOf(Vocabulary.TerrainSurface);
+            groundLayer = ExtensionRegistry.LayerOf(Vocabulary.TerrainSurface);
+            snowOwner = ExtensionRegistry.ReplacerOf(Vocabulary.TerrainSnow);
+            snowLayer = ExtensionRegistry.LayerOf(Vocabulary.TerrainSnow);
             Predicate<CellRect> ground = groundOwner == null ? null : ownGround ??= OwnGround;
             int drawn = 0, calls = 0;
             LevelBlock[] level = LevelBlocksInView(DrawFrame.Level);
@@ -1220,14 +1243,16 @@ namespace EndlessHorizon
                 LevelBlock block = level?[i];
                 bool own = block?.Ready == true;
                 Mesh snow = own ? block.Snow : dynSnow[i];
-                if (snow != null)
+                SnowShare share = snowOwner == null || own ? SnowShare.All : SnowShareOf(snowOwner, dynRects[i], snowParts);
+                if (share == SnowShare.None) { }
+                else if (snow != null)
                 {
                     Graphics.DrawMesh(snow, DrawFrame.Matrix, MatBases.Snow, 0);
                     calls++;
                 }
                 else if (!own && snowField != null)
                 {
-                    try { calls += snowField.Draw(i, dynRects[i]); }
+                    try { calls += share == SnowShare.All ? snowField.Draw(i, dynRects[i]) : snowField.DrawParts(i, snowParts); }
                     catch (Exception ex) { SnowFailed(ex, "draw"); }
                 }
                 HorizonThingsChunk things = own ? block.Things : dynThings[i];
@@ -1300,7 +1325,8 @@ namespace EndlessHorizon
         private int DrawHandedBack(CellRect view, bool waterSurface, bool waterDepth)
         {
             string owner = groundOwner;
-            Predicate<CellRect> back = strip => extensions.CoveredBefore(owner, strip) && !extensions.Covers(owner, strip);
+            Type only = groundLayer;
+            Predicate<CellRect> back = strip => extensions.CoveredBefore(owner, only, strip) && !extensions.Covers(owner, only, strip);
             int calls = 0;
             foreach (HorizonChunk c in terrainChunks)
                 if (c.HasGeometry && c.Rect.Overlaps(view)) calls += c.DrawLayer(waterSurface, back, unparted: false);

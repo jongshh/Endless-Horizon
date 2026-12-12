@@ -1,4 +1,5 @@
 using UnityEngine;
+using Verse;
 
 namespace EndlessHorizon
 {
@@ -7,6 +8,8 @@ namespace EndlessHorizon
         internal static Matrix4x4 Matrix { get; private set; } = Matrix4x4.identity;
         internal static int ShiftZ { get; private set; }
         internal static int Level { get; private set; } = -1;
+
+        internal static IntVec3 PrintCell = IntVec3.Invalid;
 
         internal readonly struct Saved
         {

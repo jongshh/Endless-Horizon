@@ -639,23 +639,28 @@ namespace EndlessHorizon
             return asked = owners.Find(o => o.Owner == owner);
         }
 
-        internal bool Covers(string owner, CellRect strip) => Holds(WorkOf(owner)?.ShownAt, strip);
+        internal bool Covers(string owner, CellRect strip) => Holds(WorkOf(owner)?.ShownAt, strip, null);
 
-        internal bool CoveredBefore(string owner, CellRect strip) => Holds(WorkOf(owner)?.ShownBefore, strip);
+        internal bool Covers(string owner, Type only, CellRect strip) => Holds(WorkOf(owner)?.ShownAt, strip, only);
+
+        internal bool CoveredBefore(string owner, Type only, CellRect strip) => Holds(WorkOf(owner)?.ShownBefore, strip, only);
 
         internal int Publishes(string owner) => WorkOf(owner)?.Publishes ?? 0;
 
-        private static bool Holds(Dictionary<CellRect, List<Strip>> at, CellRect strip)
+        private static bool Holds(Dictionary<CellRect, List<Strip>> at, CellRect strip, Type only)
         {
             if (at == null || !at.TryGetValue(strip, out List<Strip> made)) return false;
             for (int i = 0; i < made.Count; i++)
+            {
+                if (only != null && (made[i].Registration.Type != only || made[i].Layer?.Visible != true)) continue;
                 if (ExtensionRegistry.Presents(made[i].Registration)) return true;
+            }
             return false;
         }
 
         internal static Dictionary<CellRect, List<Strip>> ByRect(List<Strip> shown)
         {
-            if (!ExtensionRegistry.Taken(Vocabulary.TerrainSurface)) return null;
+            if (!ExtensionRegistry.Taken(Vocabulary.TerrainSurface) && !ExtensionRegistry.Taken(Vocabulary.TerrainSnow)) return null;
             var at = new Dictionary<CellRect, List<Strip>>();
             foreach (Strip strip in shown)
             {

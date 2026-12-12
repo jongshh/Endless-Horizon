@@ -34,6 +34,7 @@ namespace EndlessHorizon
         private static Action<Material, float> applyGrade;
         private static Func<float> gradeBlur, hardcoreLevel;
         private static Func<bool> usesGrade, usesUndiscovered;
+        private static Func<bool> planningActive, planKeepsUndiscovered;
         private static FieldInfo styleVersion, blurRadius, blurPasses, edgeWidth, edgeCenter, drawLayer;
         private static FieldInfo fadeIn, fadeOut;
 
@@ -129,7 +130,7 @@ namespace EndlessHorizon
         private static readonly ConditionalWeakTable<Map, MapState> maps = new ConditionalWeakTable<Map, MapState>();
 
 #if EH_DEV
-        internal static int PlanesDrawn, CoverDrawn, QuadsCut;
+        internal static int PlanesDrawn, CoverDrawn, QuadsCut, PlanDrawn;
         internal static bool IsAside(Map map) => map != null && maps.TryGetValue(map, out MapState s) && s.Aside;
 
         internal static string CoverSummary(Map map)
@@ -282,6 +283,13 @@ namespace EndlessHorizon
                 gradeBlur = (Func<float>)Delegate.CreateDelegate(typeof(Func<float>), blur);
                 usesGrade = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), grade);
                 usesUndiscovered = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), undiscovered);
+                MethodInfo planning = AccessTools.Property(AccessTools.TypeByName("SurveillanceShift.PlanningMode"), "Active")?.GetGetMethod();
+                MethodInfo keeps = AccessTools.Property(style, "PlanModeKeepsUndiscoveredFogged")?.GetGetMethod();
+                if (planning != null && keeps != null && planning.IsStatic && keeps.IsStatic && planning.ReturnType == typeof(bool) && keeps.ReturnType == typeof(bool))
+                {
+                    planningActive = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), planning);
+                    planKeepsUndiscovered = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), keeps);
+                }
                 hardcoreLevel = (Func<float>)Delegate.CreateDelegate(typeof(Func<float>), level);
                 styleVersion = version;
                 blurRadius = radius;
@@ -1030,7 +1038,9 @@ namespace EndlessHorizon
             if (!on || broken || coverBroken || map == null) return;
             try
             {
-                if (!maps.TryGetValue(map, out MapState s) || !s.Covered || !limitedNow()) return;
+                if (!maps.TryGetValue(map, out MapState s) || !s.Covered) return;
+                bool planning = !limitedNow();
+                if (planning && (planningActive == null || !planningActive() || !planKeepsUndiscovered())) return;
                 Cover c = s.Cover;
                 IntVec3 shift = HorizonView.DrawingShift;
                 s.ViewShift = shift.z;
@@ -1042,7 +1052,7 @@ namespace EndlessHorizon
                 }
                 else
                 {
-                    if (c.AllVisible) return;
+                    if (c.AllVisible && !planning) return;
                     Level l = LevelOf(c, shift.z);
                     Flush(map, s, c, l, false);
                     bool fading = !l.Fading.Empty;
@@ -1050,6 +1060,15 @@ namespace EndlessHorizon
                     int uploads = c.Uploads;
                     Upload(c, l);
                     if (fading) c.FadeMaxMs = Math.Max(c.FadeMaxMs, c.StepMs + (c.Uploads != uploads ? c.UploadMs : 0.0));
+                    if (planning)
+                    {
+                        Graphics.DrawMesh(c.Mesh, new Vector3(shift.x, altitude + 0.002f, shift.z), Quaternion.identity, l.UndiscoveredMaterial, layer);
+                        IntegrationClippers.Draw(map, c.Bounds.MovedBy(shift.ToIntVec2), 0, PlanesOf(map, s));
+#if EH_DEV
+                        PlanDrawn++;
+#endif
+                        return;
+                    }
                     Material fog;
                     if (createGrade != null && usesGrade())
                     {

@@ -47,7 +47,7 @@ namespace EndlessHorizon
             Add("RimWorld: Waves", "waves", "patrickschwarzer.waves", null, () => Compat_Waves.Enable(harmony), () => Compat_Waves.Detail);
             Add("RimWorld: Living Waters", "livingwaters", "patrickschwarzer.rivers", null, () => Compat_LivingWaters.Enable(harmony));
             Add("Quiet Wonders", "quietwonders", "choco.quietwonders", null, () => Compat_QuietWonders.Enable(harmony), () => Compat_QuietWonders.Detail);
-            Add("Weather Reimagined", "weatherreimagined", null, "LivingWeather.Freiflaeche", Compat_WeatherReimagined.Enable);
+            Add("Weather Reimagined", "weatherreimagined", null, "LivingWeather.Freiflaeche", () => Compat_WeatherReimagined.Enable(harmony));
             Add("Realistic Rain", "realisticrain", null, "RealisticRain.ReflectionCapture", () => Compat_RealisticRain.Enable(harmony), () => Compat_RealisticRainOutside.Detail);
             Add("Scattered Stones", "scatteredstones", null, ScatteredStonesRules.RocksType, Compat_ScatteredStones.Enable, () => Compat_ScatteredStones.Detail);
             Add("Smooth Terrain", "smoothterrain", null, "ChaoticEnrico.SmoothTerrain.ShaderTerrain", () => Compat_SmoothTerrain.Enable(harmony), () => Compat_SmoothTerrain.Detail);

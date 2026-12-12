@@ -49,6 +49,12 @@ namespace EndlessHorizon.Api
             catch (Exception ex) { ApiSupport.Failed(nameof(Replace), ex); return false; }
         }
 
+        public static bool ReplaceWithLayer(string owner, string id, Type sectionLayerType)
+        {
+            try { return ExtensionRegistry.ReplaceWithLayer(owner, id, sectionLayerType); }
+            catch (Exception ex) { ApiSupport.Failed(nameof(ReplaceWithLayer), ex); return false; }
+        }
+
         public static string StateOf(string id)
         {
             try { return ExtensionRegistry.StateOf(id); }

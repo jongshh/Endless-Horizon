@@ -32,6 +32,25 @@ namespace EndlessHorizon
         public bool IsEdge(int x, int z) => shape != null ? shape.IsEdge(x, z)
             : x >= 0 && x <= w && z >= 0 && z <= h && (x == 0 || x == w || z == 0 || z == h);
 
+        public IEnumerable<(int x, int z)> Corners()
+        {
+            if (shape != null)
+            {
+                foreach ((int x, int z) c in corners) yield return c;
+                yield break;
+            }
+            for (int x = 0; x <= w; x++)
+            {
+                yield return (x, 0);
+                yield return (x, h);
+            }
+            for (int z = 1; z < h; z++)
+            {
+                yield return (0, z);
+                yield return (w, z);
+            }
+        }
+
         private int Index(int x, int z)
         {
             if (z == 0) return x;
@@ -79,15 +98,25 @@ namespace EndlessHorizon
             return cornerIndex.TryGetValue((x, z), out int i) ? values[name][i] : 0f;
         }
 
+        public Func<int, int, float> Over;
+
+        public static float Mix(float own, float extended, float share) => share >= 1f ? extended : own + (extended - own) * share;
+
+        public float Edge(string name, int x, int z, Func<int, int, float> raw)
+        {
+            float share = Over != null ? Over(x, z) : 0f;
+            return share <= 0f ? Value(name, x, z) : Mix(Value(name, x, z), raw(x, z), share);
+        }
+
         public float Connect(string name, int x, int z, Func<int, int, float> raw)
         {
-            if (IsEdge(x, z)) return Value(name, x, z);
+            if (IsEdge(x, z)) return Edge(name, x, z, raw);
             int bx = Math.Clamp(x, 0, w), bz = Math.Clamp(z, 0, h);
             if (shape != null && !shape.TryNearestEdge(x, z, 8, out bx, out bz)) return raw(x, z);
             float t = Math.Clamp(Math.Max(Math.Abs(x - bx), Math.Abs(z - bz)) / 8f, 0f, 1f);
             float result = raw(x, z);
             if (t >= 1f) return result;
-            return result + (Value(name, bx, bz) - raw(bx, bz)) * (1f - t * t * (3f - 2f * t));
+            return result + (Edge(name, bx, bz, raw) - raw(bx, bz)) * (1f - t * t * (3f - 2f * t));
         }
     }
 

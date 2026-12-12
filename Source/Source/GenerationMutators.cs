@@ -72,6 +72,7 @@ namespace EndlessHorizon
             initStacked=context.Stacked;
             initializing = true;
             bool lakeCenterSet=false;
+            var sequence=new List<(TileMutatorWorker replayed,string other)>();
             try
             {
                 context.SkipComponentDraws();
@@ -86,9 +87,11 @@ namespace EndlessHorizon
                         {
                             geologicalAt ??= workers.Count;
                             geologicalElevationAt ??= elevationWorkers.Count;
+                            sequence.Add((null,""));
                         }
                         else
                         {
+                            if (OwnPostTerrain(worker.GetType())) sequence.Add((null,worker.GetType().FullName));
                             context.Unsupported.Add("worker: " + worker.GetType().FullName);
                             TerrainNotReplayed(worker.GetType());
                             if (AccessTools.Method(worker.GetType(),"Init",new[] { typeof(Map) }).DeclaringType != typeof(TileMutatorWorker))
@@ -98,6 +101,7 @@ namespace EndlessHorizon
                     }
                     workers.Add(worker);
                     elevationWorkers.Add(worker);
+                    sequence.Add((worker,null));
                     if (worker is TileMutatorWorker_MixedBiome mixed) context.InitMixed(mixed);
                     else
                     {
@@ -134,6 +138,7 @@ namespace EndlessHorizon
                 initializing = previousInitializing; replayedLakeCenter = previousLakeCenter; initStacked = previousStacked;
                 Rand.PopState();
             }
+            FindStreamGaps(sequence);
             ElevationRandom = new GenerationRandom(context.SeedFor(typeof(GenStep_MutatorPostElevationFertility),1239847543));
             BuildElevation();
             foreach (TileMutatorWorker worker in workers)
@@ -158,6 +163,37 @@ namespace EndlessHorizon
                 }
             }
             if (workers.Count(w => w is TileMutatorWorker_River) > 1) SettleRivers("more than one River Worker shares one river graph");
+        }
+
+        private readonly Dictionary<TileMutatorWorker, List<string>> streamGaps = new();
+        internal IReadOnlyList<string> StreamGapBefore(TileMutatorWorker worker) => streamGaps.TryGetValue(worker, out List<string> gap) ? gap : null;
+        internal string StreamSearch;
+
+        private static bool OwnPostTerrain(Type type) =>
+            AccessTools.Method(type, "GeneratePostTerrain", new[] { typeof(Map) })?.DeclaringType != typeof(TileMutatorWorker);
+
+        private static bool DrawsPostTerrain(TileMutatorWorker worker) => worker is TileMutatorWorker_Caves || worker is TileMutatorWorker_River;
+
+        internal bool PatchesDraw(TileMutatorWorker worker) => worker is TileMutatorWorker_Patches && !context.PreventPatches && context.PatchSeed == null
+            && worker.def.terrainPatchMakers != null && worker.def.terrainPatchMakers.Any(p => !(p.isPond && context.PreventPonds));
+
+        private void FindStreamGaps(List<(TileMutatorWorker replayed, string other)> sequence)
+        {
+            var pending = new List<string>();
+            void Unresolved(string why)
+            {
+                foreach (string other in pending) context.Unsupported.Add("PostTerrain random stream after: " + other + why);
+                pending.Clear();
+            }
+            foreach ((TileMutatorWorker replayed, string other) in sequence)
+            {
+                if (other == "") { if (pending.Count > 0) Unresolved(" (Geological Landforms follows)"); }
+                else if (other != null) pending.Add(other);
+                else if (pending.Count == 0 || !workers.Contains(replayed)) continue;
+                else if (PatchesDraw(replayed)) { streamGaps[replayed] = new List<string>(pending); pending.Clear(); }
+                else if (DrawsPostTerrain(replayed)) Unresolved(" (" + replayed.GetType().Name + " follows)");
+            }
+            Unresolved("");
         }
 
         private static bool ElevationOnly(TileMutatorWorker worker) =>
@@ -489,8 +525,7 @@ namespace EndlessHorizon
             }
             else if (worker is TileMutatorWorker_Patches && !context.PreventPatches)
             {
-                if (value.categoryType!=TerrainDef.TerrainCategoryType.Stone && !value.IsWater
-                    && value!=context.BeachAt(c) && value!=context.LakeshoreAt(c))
+                if (PatchesApply(c,value))
                     foreach (TerrainPatchMaker p in worker.def.terrainPatchMakers)
                     {
                         if (p.isPond && context.PreventPonds) continue;
@@ -500,6 +535,9 @@ namespace EndlessHorizon
             }
             return value;
         }
+
+        internal bool PatchesApply(IntVec3 c, TerrainDef value) => value!=null && value.categoryType!=TerrainDef.TerrainCategoryType.Stone
+            && !value.IsWater && value!=context.BeachAt(c) && value!=context.LakeshoreAt(c);
 
         private sealed class CoastRule
         {

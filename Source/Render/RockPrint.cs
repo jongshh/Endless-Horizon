@@ -35,6 +35,7 @@ namespace EndlessHorizon
             activeSurface = surface;
             try
             {
+                DrawFrame.PrintCell = target;
                 source.Print(layer);
             }
             catch (Exception ex)
@@ -51,6 +52,7 @@ namespace EndlessHorizon
             {
                 activeSource = null;
                 activeSurface = null;
+                DrawFrame.PrintCell = IntVec3.Invalid;
             }
             var delta = new Vector3(target.x - source.Position.x, 0f, target.z - source.Position.z);
             for (int m = 0; m < layer.subMeshes.Count; m++)

@@ -44,10 +44,6 @@ namespace EndlessHorizon
             {
                 Run run = runs[i];
                 Quad q = quads[i];
-                var a = new Vector3(q.MinX, y, q.MinZ);
-                var b = new Vector3(q.MinX, y, q.MaxZ);
-                var c = new Vector3(q.MaxX, y, q.MaxZ);
-                var d = new Vector3(q.MaxX, y, q.MinZ);
                 (int x, int z) key = run.Horizontal ? (FloorTo(run.From, Section.Size), FloorTo(run.Line, Section.Size))
                                                      : (FloorTo(run.Line, Section.Size), FloorTo(run.From, Section.Size));
                 if (!byPiece.TryGetValue(key, out List<Vector3> verts))
@@ -55,18 +51,19 @@ namespace EndlessHorizon
                     byPiece[key] = verts = new List<Vector3>();
                     uvByPiece[key] = new List<Vector2>();
                 }
-                verts.Add(a);
-                verts.Add(b);
-                verts.Add(c);
-                verts.Add(d);
                 List<Vector2> uv = uvByPiece[key];
-                if (run.Horizontal)
+                Vector2[] corners = { q.A, q.B, q.C, q.D };
+                float first = float.MaxValue, last = float.MinValue;
+                foreach (Vector2 corner in corners)
                 {
-                    uv.Add(new Vector2(0f, 0f)); uv.Add(new Vector2(1f, 0f)); uv.Add(new Vector2(1f, 1f)); uv.Add(new Vector2(0f, 1f));
+                    float along = run.Horizontal ? corner.x : corner.y;
+                    first = Math.Min(first, along);
+                    last = Math.Max(last, along);
                 }
-                else
+                foreach (Vector2 corner in corners)
                 {
-                    uv.Add(new Vector2(0f, 0f)); uv.Add(new Vector2(0f, 1f)); uv.Add(new Vector2(1f, 1f)); uv.Add(new Vector2(1f, 0f));
+                    verts.Add(new Vector3(corner.x, y, corner.y));
+                    uv.Add(new Vector2(U(run, corner.x, corner.y), ((run.Horizontal ? corner.x : corner.y) - first) / (last - first)));
                 }
             }
             foreach (KeyValuePair<(int x, int z), List<Vector3>> piece in byPiece)
@@ -115,62 +112,88 @@ namespace EndlessHorizon
             internal readonly bool Horizontal;
             internal readonly int Line;
             internal readonly int From, To;
+            internal readonly bool OutsideHigh;
 
-            internal Run(bool horizontal, int line, int from, int to)
+            internal Run(bool horizontal, int line, int from, int to, bool outsideHigh)
             {
                 Horizontal = horizontal;
                 Line = line;
                 From = from;
                 To = to;
+                OutsideHigh = outsideHigh;
             }
         }
 
         internal readonly struct Quad
         {
-            internal readonly float MinX, MinZ, MaxX, MaxZ;
+            internal readonly Vector2 A, B, C, D;
 
-            internal Quad(float minX, float minZ, float maxX, float maxZ)
+            internal Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
             {
-                MinX = minX;
-                MinZ = minZ;
-                MaxX = maxX;
-                MaxZ = maxZ;
+                A = a;
+                B = b;
+                C = c;
+                D = d;
             }
         }
 
         internal static List<Quad> Quads(List<Run> runs)
         {
-            var starts = new HashSet<(bool, int, int)>();
-            var ends = new HashSet<(bool, int, int)>();
+            var horizontalEnds = new Dictionary<(int x, int z), int>();
+            var verticalEnds = new Dictionary<(int x, int z), int>();
             foreach (Run run in runs)
             {
-                starts.Add((run.Horizontal, run.Line, run.From));
-                ends.Add((run.Horizontal, run.Line, run.To));
+                Dictionary<(int x, int z), int> ends = run.Horizontal ? horizontalEnds : verticalEnds;
+                Mark(ends, Point(run, run.From), 1);
+                Mark(ends, Point(run, run.To), 2);
             }
             float h = Width / 2f;
             var quads = new List<Quad>(runs.Count);
             foreach (Run run in runs)
             {
-                float turn = run.Horizontal ? h : -h;
-                float from = ends.Contains((run.Horizontal, run.Line, run.From)) ? run.From : run.From - turn;
-                float to = starts.Contains((run.Horizontal, run.Line, run.To)) ? run.To : run.To + turn;
-                quads.Add(run.Horizontal ? new Quad(from, run.Line - h, to, run.Line + h)
-                                         : new Quad(run.Line - h, from, run.Line + h, to));
+                (float fromLow, float fromHigh) = End(run, run.From, 1);
+                (float toLow, float toHigh) = End(run, run.To, -1);
+                float low = run.Line - h, high = run.Line + h;
+                quads.Add(run.Horizontal
+                    ? new Quad(new Vector2(fromLow, low), new Vector2(fromHigh, high), new Vector2(toHigh, high), new Vector2(toLow, low))
+                    : new Quad(new Vector2(low, fromLow), new Vector2(low, toLow), new Vector2(high, toHigh), new Vector2(high, fromHigh)));
             }
             return quads;
+
+            (float low, float high) End(Run run, int at, int into)
+            {
+                (int x, int z) p = Point(run, at);
+                Dictionary<(int x, int z), int> same = run.Horizontal ? horizontalEnds : verticalEnds;
+                Dictionary<(int x, int z), int> other = run.Horizontal ? verticalEnds : horizontalEnds;
+                other.TryGetValue(p, out int arm);
+                if (same[p] == 3 || (arm != 1 && arm != 2)) return (at, at);
+                float inner = at + into * h, outer = at - into * h;
+                return arm == 1 ? (outer, inner) : (inner, outer);
+            }
         }
+
+        internal static float U(Run run, float x, float z)
+        {
+            float t = ((run.Horizontal ? z : x) - (run.Line - Width / 2f)) / Width;
+            return run.OutsideHigh ? 1f - t : t;
+        }
+
+        private static (int x, int z) Point(Run run, int at) => run.Horizontal ? (at, run.Line) : (run.Line, at);
+
+        private static void Mark(Dictionary<(int x, int z), int> ends, (int x, int z) p, int end) =>
+            ends[p] = ends.TryGetValue(p, out int had) ? had | end : end;
 
         internal static List<Run> Runs(HorizonDomain domain)
         {
-            var horizontal = new SortedSet<(int line, int at)>();
-            var vertical = new SortedSet<(int line, int at)>();
+            var horizontal = new SortedSet<(int line, int at, bool high)>();
+            var vertical = new SortedSet<(int line, int at, bool high)>();
             foreach (int index in domain.Boundary)
             {
                 int x = index % domain.W, z = index / domain.W;
-                if (!domain.Inside(x, z - 1)) horizontal.Add((z, x));
-                if (!domain.Inside(x, z + 1)) horizontal.Add((z + 1, x));
-                if (!domain.Inside(x - 1, z)) vertical.Add((x, z));
-                if (!domain.Inside(x + 1, z)) vertical.Add((x + 1, z));
+                if (!domain.Inside(x, z - 1)) horizontal.Add((z, x, false));
+                if (!domain.Inside(x, z + 1)) horizontal.Add((z + 1, x, true));
+                if (!domain.Inside(x - 1, z)) vertical.Add((x, z, false));
+                if (!domain.Inside(x + 1, z)) vertical.Add((x + 1, z, true));
             }
             var runs = new List<Run>();
             Join(horizontal, true, runs);
@@ -178,23 +201,25 @@ namespace EndlessHorizon
             return runs;
         }
 
-        private static void Join(SortedSet<(int line, int at)> sides, bool horizontal, List<Run> runs)
+        private static void Join(SortedSet<(int line, int at, bool high)> sides, bool horizontal, List<Run> runs)
         {
-            bool open = false;
+            bool open = false, outsideHigh = false;
             int line = 0, from = 0, to = 0;
-            foreach ((int l, int at) in sides)
+            foreach ((int l, int at, bool high) in sides)
             {
-                bool continues = open && l == line && at == to && FloorTo(at, Section.Size) == FloorTo(from, Section.Size);
+                bool continues = open && l == line && at == to && high == outsideHigh
+                                 && FloorTo(at, Section.Size) == FloorTo(from, Section.Size);
                 if (!continues)
                 {
-                    if (open) runs.Add(new Run(horizontal, line, from, to));
+                    if (open) runs.Add(new Run(horizontal, line, from, to, outsideHigh));
                     open = true;
                     line = l;
                     from = at;
+                    outsideHigh = high;
                 }
                 to = at + 1;
             }
-            if (open) runs.Add(new Run(horizontal, line, from, to));
+            if (open) runs.Add(new Run(horizontal, line, from, to, outsideHigh));
         }
 
         private static int FloorTo(int value, int step) => (int)Math.Floor(value / (double)step) * step;

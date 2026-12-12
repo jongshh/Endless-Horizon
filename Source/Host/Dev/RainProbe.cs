@@ -1,5 +1,6 @@
 #if EH_DEV
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using HarmonyLib;
@@ -92,6 +93,31 @@ namespace EndlessHorizon
 
         [DebugAction("Endless Horizon", "RR outside: log summary", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void Summary() => Run("summary", map => Log.Message($"{HorizonLog.Prefix}{Tag}action=summary | {Line(map)}"));
+
+        [DebugAction("Endless Horizon", "RR outside: snow waterline report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ShoreReport() => Run("shore", map =>
+            Log.Message($"{HorizonLog.Prefix}{Tag}action=shore {Compat_RealisticRainOutside.ShoreReport(map)} | {Line(map)}"));
+
+        [DebugAction("Endless Horizon", "RR outside: stamp tree feet now", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void StampFeet() => Run("feet", map =>
+        {
+            Compat_RealisticRainOutside.StampFeetNow(map);
+            Log.Message($"{HorizonLog.Prefix}{Tag}action=feet stamping on the next frames (in view of a north or east strip) | {Line(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "RR outside: reflections report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ReflectionReport() => Run("reflections", map =>
+            Log.Message($"{HorizonLog.Prefix}{Tag}action=reflections {Compat_RealisticRainOutside.FeetTexels(map)} | {Line(map)}"));
+
+        [DebugAction("Endless Horizon", "RR outside: painted road cells", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void PaintedCells() => Run("painted", map =>
+        {
+            var cells = new HashSet<IntVec3>();
+            foreach (PlayerRoad road in HorizonPainter.All(map))
+                foreach (IntVec3 c in road.Cells().Keys)
+                    if (Api.HorizonSpace.IsOutside(map, c)) cells.Add(c);
+            Log.Message($"{HorizonLog.Prefix}{Tag}action=painted {Compat_RealisticRainOutside.CellReport(map, cells)} | {Line(map)}");
+        });
     }
 }
 #endif

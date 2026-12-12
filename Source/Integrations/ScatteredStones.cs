@@ -170,7 +170,7 @@ namespace EndlessHorizon
 
         private static IEnumerable<bool> BuildSteps(Map map)
         {
-            ThingDef rubble = on ? Rubble() : null;
+            ThingDef rubble = on && HorizonInfo.ThingsShown(map) ? Rubble() : null;
             if (rubble == null)
             {
                 rubbles.Made(map, null);
@@ -303,7 +303,7 @@ namespace EndlessHorizon
         private static void Draw(Map map, CellRect view)
         {
             ScatteredStonesRubble rubble = rubbles.Current(map);
-            if (rubble == null || HorizonExtensions.StateOf(Owner) != "active") return;
+            if (rubble == null || HorizonExtensions.StateOf(Owner) != "active" || !HorizonInfo.ThingsShown(map)) return;
             CellRect seen = view.ExpandedBy(1);
             foreach (ScatteredStonesRubble.Square square in rubble.Squares)
                 if (square.Rect.Overlaps(seen)) square.Draw();
@@ -313,6 +313,8 @@ namespace EndlessHorizon
         {
             if (id == Step) rubbles.Shown(map);
             else if (id == "disposed") rubbles.Disposed(map);
+            else if (id == "settings" && on && rubbles.Current(map) == null && HorizonInfo.ThingsShown(map) && Rubble() != null)
+                HorizonInfo.RequestRefresh(map, Owner, HorizonSpace.Bounds(map));
         }
 
         internal static string Summary(Map map)

@@ -242,6 +242,7 @@ namespace EndlessHorizon
                     }
                     try
                     {
+                        DrawFrame.PrintCell = c;
                         if (t.def.drawerType == DrawerType.RealtimeOnly) t.Graphic.Print(layer, t, 0f);
                         else t.Print(layer);
                     }
@@ -254,6 +255,10 @@ namespace EndlessHorizon
                             Truncate(layer.subMeshes[m], m < before.Count ? before[m] : 0);
                         }
                         continue;
+                    }
+                    finally
+                    {
+                        DrawFrame.PrintCell = IntVec3.Invalid;
                     }
                     var delta = new Vector3(c.x - src.x, 0f, c.z - src.z);
                     for (int m = 0; m < layer.subMeshes.Count; m++)

@@ -1,6 +1,7 @@
 #if EH_DEV
 using System;
 using System.Linq;
+using System.Reflection;
 using EndlessHorizon.Api;
 using HarmonyLib;
 using LudeonTK;
@@ -37,8 +38,27 @@ namespace EndlessHorizon
             string drawn = s == null ? "none" : s.LastDrawnChunks.ToString();
             Log.Message($"{HorizonLog.Prefix}EH_SS report mode={mode} aside={Compat_SurveillanceShift.IsAside(map)} external={ExtensionMaps.ExternalOwner(map) ?? "-"} "
                 + $"active={HorizonInfo.IsActive(map)} built={HorizonInfo.IsBuilt(map)} ring={(s != null ? "yes" : "no")} drawnSinceLast={drawn} planes={Compat_SurveillanceShift.PlanesDrawn} "
-                + $"state={HorizonExtensions.StateOf("surveillanceshift")} coverDrawn={Compat_SurveillanceShift.CoverDrawn} {Compat_SurveillanceShift.CoverSummary(map)}");
+                + $"state={HorizonExtensions.StateOf("surveillanceshift")} coverDrawn={Compat_SurveillanceShift.CoverDrawn} planning={Planning() ?? "absent"} planDrawn={Compat_SurveillanceShift.PlanDrawn} "
+                + Compat_SurveillanceShift.CoverSummary(map));
             if (s != null) s.LastDrawnChunks = -1;
+        }
+
+        private static PropertyInfo PlanningActive => AccessTools.Property(AccessTools.TypeByName("SurveillanceShift.PlanningMode"), "Active");
+
+        private static string Planning() => PlanningActive?.GetValue(null)?.ToString();
+
+        [DebugAction("Endless Horizon", "SS: planning mode on/off (CP-02)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void TogglePlanning()
+        {
+            MethodInfo manual = AccessTools.Method(AccessTools.TypeByName("SurveillanceShift.PlanningMode"), "Manual", new[] { typeof(bool) });
+            if (manual == null || PlanningActive == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}EH_SS planning failed=PlanningMode.Manual not found");
+                return;
+            }
+            bool was = (bool)PlanningActive.GetValue(null);
+            manual.Invoke(null, new object[] { !was });
+            Log.Message($"{HorizonLog.Prefix}EH_SS planning {was} -> {PlanningActive.GetValue(null)}");
         }
 
         [DebugAction("Endless Horizon", "SS: cover or step aside (SV-02)", allowedGameStates = AllowedGameStates.PlayingOnMap)]

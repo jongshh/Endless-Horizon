@@ -30,7 +30,7 @@ namespace EndlessHorizon
         }
 
         private const string CountTag = "EH_QWCOUNT ", FleckTag = "EH_QWFLECKS ", BoxTag = "EH_QWFLECKBOX ", ForceTag = "EH_QWFORCE ";
-        private const string TimeTag = "EH_QWTIME ", FrostTag = "EH_QWFROST ";
+        private const string TimeTag = "EH_QWTIME ", FrostTag = "EH_QWFROST ", WetTag = "EH_QWWET ";
         private const string QuietWondersId = "choco.quietwonders", DefPrefix = "QW_";
         private const float NearCells = 3f;
         private const int HoldWeatherTicks = 10 * GenDate.TicksPerDay;
@@ -53,6 +53,12 @@ namespace EndlessHorizon
             new[] { "QWPlaces", "GroundDrift" }, new[] { "QWEffects", "Butterflies" }, new[] { "QWClassics", "Fireflies" },
             new[] { "QWPond", "Dragonflies" }, new[] { "QWPond", "Frogs" }, new[] { "QWPond", "Fish" },
             new[] { "QWLandscape", "DrawFrost" }, new[] { "QWLandscape", "ScanFrost" },
+            new[] { "QWFloors", "DrawWet" }, new[] { "QWFloors", "BuildWet" },
+            new[] { "QWEffects", "Pollen" }, new[] { "QWTraces", "Dew" }, new[] { "QWExtra", "DustDevils" },
+            new[] { "QWPuddles", "Draw" }, new[] { "QWPuddles", "Rebuild" },
+            new[] { "QWPlaces", "Surf" }, new[] { "QWPlaces", "FindShore" }, new[] { "QWPlaces", "Flush", "PlacesFlush" },
+            new[] { "QWPlaces", "CaveDrips" }, new[] { "QWPlaces", "FindSeeps" },
+            new[] { "QWWild", "Tumbleweeds" }, new[] { "QWWild", "Draw", "WildDraw" },
         };
 
         private static readonly Dictionary<FleckDef, Tally> tallies = new Dictionary<FleckDef, Tally>();
@@ -115,7 +121,7 @@ namespace EndlessHorizon
                     try
                     {
                         made.Patch(method, prefix: before, postfix: after);
-                        costs[method] = new Cost { Name = timed[1] };
+                        costs[method] = new Cost { Name = timed.Length > 2 ? timed[2] : timed[1] };
                     }
                     catch (Exception ex)
                     {
@@ -466,6 +472,315 @@ namespace EndlessHorizon
                 + $"advancedTicks={ahead} named={named} | {Conditions(map)}");
         });
 
+        private static int ForwardTo(Map map, int dayOfYear, int hour)
+        {
+            Vector2 longLat = Find.WorldGrid.LongLatOf(map.Tile);
+            long target = (long)dayOfYear * GenDate.TicksPerDay + (long)hour * GenDate.TicksPerHour;
+            long local = GenTicks.TicksAbs + GenDate.LocalTicksOffsetFromLongitude(longLat.x);
+            int ahead = (int)GenMath.PositiveMod(target - local, (long)GenDate.TicksPerYear);
+            Find.TickManager.DebugSetTicksGame(Find.TickManager.TicksGame + ahead);
+            Find.World.tileTemperatures.ClearCaches();
+            NameColony();
+            return ahead;
+        }
+
+        private static Type QW(string name) => AccessTools.TypeByName("QuietWonders." + name) ?? AccessTools.TypeByName(name);
+
+        [DebugAction("Endless Horizon", "Force: QW pollen day (CP-01)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void PollenDay() => Run(ForceTag, "pollen", map =>
+        {
+            object cal = AccessTools.Method(QW("QWSeasons"), "Get", new[] { typeof(Map) })?.Invoke(null, new object[] { map });
+            int start = cal == null ? -1 : (int)(AccessTools.Field(cal.GetType(), "pollenStart")?.GetValue(cal) ?? -1);
+            bool warm = cal != null && (bool)(AccessTools.Field(cal.GetType(), "warmAllYear")?.GetValue(cal) ?? false);
+            if (start < 0 && !warm)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=pollen failed=no pollen season on this map | {Conditions(map)}");
+                return;
+            }
+            int ahead = ForwardTo(map, start < 0 ? 0 : (start + 3) % GenDate.DaysPerYear, 10);
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=pollen start={start} warmAllYear={warm} advancedTicks={ahead} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW dew morning (CP-01)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void DewMorning() => Run(ForceTag, "dew", map =>
+        {
+            Vector2 longLat = Find.WorldGrid.LongLatOf(map.Tile);
+            Twelfth twelfth = Season.Summer.GetMiddleTwelfth(longLat.y);
+            int ahead = ForwardTo(map, (int)twelfth * GenDate.DaysPerTwelfth + GenDate.DaysPerTwelfth / 2, 6);
+            MethodInfo good = AccessTools.Method(QW("QWTraces"), "DebugDewNight", new[] { typeof(Map), typeof(bool) });
+            good?.Invoke(null, new object[] { map, true });
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=dew goodNight={(good != null)} advancedTicks={ahead} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW dust devil weather (CP-01)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void DustDevilWeather() => Run(ForceTag, "devil", map =>
+        {
+            GameCondition heat = GameConditionMaker.MakeCondition(GameConditionDefOf.HeatWave, GenDate.TicksPerDay);
+            map.gameConditionManager.RegisterCondition(heat);
+            Find.World.tileTemperatures.ClearCaches();
+            var next = AccessTools.Field(QW("QWExtra"), "nextDevil")?.GetValue(null) as Dictionary<int, int>;
+            if (next != null) next[map.uniqueID] = Find.TickManager.TicksGame + 600;
+            (AccessTools.Field(QW("QWExtra"), "devils")?.GetValue(null) as System.Collections.IDictionary)?.Remove(map.uniqueID);
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=devil heatWave=on nextIn600={(next != null)} outdoorTemp={N(map.mapTemperature.OutdoorTemp)} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW dust devil outside (CP-01)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void DustDevilOutside() => Run(ForceTag, "devilOutside", map =>
+        {
+            Type extra = QW("QWExtra"), devilType = extra == null ? null : AccessTools.Inner(extra, "Devil");
+            var devils = AccessTools.Field(extra, "devils")?.GetValue(null) as System.Collections.IDictionary;
+            PropertyInfo clockProp = AccessTools.Property(QW("QWTime"), "Clock");
+            if (devilType == null || devils == null || clockProp == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=devilOutside failed=Quiet Wonders' devils not found");
+                return;
+            }
+            float clock = (float)clockProp.GetValue(null);
+            object devil = Activator.CreateInstance(devilType);
+            var at = new IntVec3(map.Size.x / 2 - 15, 0, map.Size.z + 4);
+            AccessTools.Field(devilType, "pos").SetValue(devil, at.ToVector3Shifted());
+            AccessTools.Field(devilType, "vel").SetValue(devil, new Vector3(0.35f, 0f, 0f));
+            AccessTools.Field(devilType, "end").SetValue(devil, clock + 30f);
+            var list = devils.Contains(map.uniqueID) ? devils[map.uniqueID] as System.Collections.IList : null;
+            if (list == null)
+            {
+                list = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(devilType));
+                devils[map.uniqueID] = list;
+            }
+            list.Clear();
+            list.Add(devil);
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=devilOutside at={at.x},{at.z} outside={Api.HorizonSpace.IsOutside(map, at)} terrain={Api.HorizonWorld.TerrainAt(map, at)?.defName} roof={Api.HorizonWorld.RoofAt(map, at)?.defName ?? "none"}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW wet ground (CP-02)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void WetGround() => Run(ForceTag, "wet", map =>
+        {
+            MethodInfo set = AccessTools.Method(QW("QWEffects"), "SetWetness", new[] { typeof(Map), typeof(float) });
+            if (set == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=wet failed=QWEffects.SetWetness not found");
+                return;
+            }
+            set.Invoke(null, new object[] { map, 0.9f });
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=wet wetness=0.9 | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "QW puddles: report (CP-02)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void PuddleReport()
+        {
+            Map map = Find.CurrentMap;
+            Type puddles = QW("QWPuddles");
+            var spots = AccessTools.Field(puddles, "spots")?.GetValue(null) as System.Collections.IList;
+            FieldInfo pos = puddles == null ? null : AccessTools.Field(AccessTools.Inner(puddles, "Spot"), "pos");
+            if (map == null || spots == null || pos == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}EH_QWPUDDLES failed=Quiet Wonders' puddle spots not found");
+                return;
+            }
+            int inside = 0, outside = 0, beyond = 0;
+            foreach (object spot in spots)
+            {
+                IntVec3 c = ((Vector3)pos.GetValue(spot)).ToIntVec3();
+                if (Api.HorizonSpace.IsPlayable(map, c)) inside++;
+                else if (Api.HorizonSpace.IsOutside(map, c)) outside++;
+                else beyond++;
+            }
+            Log.Message($"{HorizonLog.Prefix}EH_QWPUDDLES spots={spots.Count} inside={inside} outside={outside} beyond={beyond} view={Api.HorizonView.ViewOf(map)}");
+        }
+
+        private const string PlacesTag = "EH_QWPLACES ", WeedsTag = "EH_QWWEEDS ";
+
+        private static string Side(Map map, IntVec3 c) =>
+            Api.HorizonSpace.IsPlayable(map, c) ? "in" : Api.HorizonSpace.IsOutside(map, c) ? "out" : "beyond";
+
+        private static object QwSetting(string name)
+        {
+            Type mod = QW("QuietWondersMod");
+            object settings = mod == null ? null : AccessTools.Field(mod, "Settings")?.GetValue(null);
+            return settings == null ? null : AccessTools.Field(settings.GetType(), name)?.GetValue(settings);
+        }
+
+        private static IntVec3 LookAt(Map map, IntVec3 spot)
+        {
+            IntVec3 near = Api.HorizonSpace.NearestPlayable(map, spot);
+            if (near.IsValid) Find.CameraDriver.JumpToCurrentMapLoc(near);
+            return near;
+        }
+
+        [DebugAction("Endless Horizon", "Force: QW surf at the edge (CP-03)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void SurfAtEdge() => Run(ForceTag, "surf", map =>
+        {
+            CellRect bounds = Api.HorizonSpace.Bounds(map);
+            var kind = new float[bounds.Area];
+            var far = new float[bounds.Area];
+            if (!Api.HorizonWorld.Copy(map, "water.kind", bounds, kind) || !Api.HorizonWorld.Copy(map, "space.distance", bounds, far))
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=surf failed=no ring to read | {Conditions(map)}");
+                return;
+            }
+            int shore = 0, best = -1;
+            float bestFar = float.MaxValue;
+            for (int z = 1; z < bounds.Height - 1; z++)
+                for (int x = 1; x < bounds.Width - 1; x++)
+                {
+                    int i = z * bounds.Width + x;
+                    if (kind[i] != 3f || !(far[i] > 0f && far[i] <= 12f)) continue;
+                    bool land = false;
+                    for (int dz = -1; dz <= 1 && !land; dz++)
+                        for (int dx = -1; dx <= 1 && !land; dx++)
+                        {
+                            int j = i + dz * bounds.Width + dx;
+                            land = kind[j] == 0f && far[j] > 0f;
+                        }
+                    if (!land) continue;
+                    shore++;
+                    if (far[i] < bestFar)
+                    {
+                        bestFar = far[i];
+                        best = i;
+                    }
+                }
+            Type places = QW("QWPlaces");
+            AccessTools.Field(places, "shoreFrame")?.SetValue(null, -999);
+            AccessTools.Field(places, "nextWave")?.SetValue(null, -1f);
+            if (best < 0)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=surf outsideShore=0 failed=no coast crosses the edge | {Conditions(map)}");
+                return;
+            }
+            var spot = new IntVec3(bounds.minX + best % bounds.Width, 0, bounds.minZ + best / bounds.Width);
+            IntVec3 camera = LookAt(map, spot);
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=surf outsideShore={shore} spot={spot.x},{spot.z} camera={camera.x},{camera.z} "
+                + $"setting={QwSetting("surf") ?? "?"} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW cave drip spot (CP-03)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void CaveDripSpot() => Run(ForceTag, "drips", map =>
+        {
+            Type places = QW("QWPlaces");
+            MethodInfo hashMethod = places == null ? null : AccessTools.Method(places, "Hash", new[] { typeof(IntVec3), typeof(Map) });
+            if (hashMethod == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=drips failed=QWPlaces.Hash not found");
+                return;
+            }
+            var hash = AccessTools.MethodDelegate<Func<IntVec3, Map, int>>(hashMethod);
+            CellRect bounds = Api.HorizonSpace.Bounds(map);
+            var far = new float[bounds.Area];
+            if (!Api.HorizonWorld.Copy(map, "space.distance", bounds, far))
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=drips failed=no ring to read | {Conditions(map)}");
+                return;
+            }
+            int roofed = 0, seeps = 0;
+            IntVec3 spot = IntVec3.Invalid;
+            float bestFar = float.MaxValue;
+            for (int i = 0; i < far.Length; i++)
+            {
+                if (!(far[i] > 0f && far[i] <= 20f)) continue;
+                var c = new IntVec3(bounds.minX + i % bounds.Width, 0, bounds.minZ + i / bounds.Width);
+                if ((hash(c, map) & 0xFFFF) % 40 != 0) continue;
+                RoofDef roof = Api.HorizonWorld.RoofAt(map, c);
+                if (roof == null || !roof.isNatural) continue;
+                roofed++;
+                bool rock = Api.HorizonWorld.RockAt(map, c) != null;
+                TerrainDef terrain = Api.HorizonWorld.TerrainAt(map, c);
+                if (Api.HorizonWorld.FoggedAt(map, c) || terrain == null || terrain.IsWater || terrain.IsFloor
+                    || !Compat_QuietWonders.StandsOut(rock, terrain, Api.HorizonWorld.PlantAt(map, c)?.def)) continue;
+                seeps++;
+                if (far[i] < bestFar)
+                {
+                    bestFar = far[i];
+                    spot = c;
+                }
+            }
+            AccessTools.Field(places, "seepFrame")?.SetValue(null, -999);
+            IntVec3 camera = spot.IsValid ? LookAt(map, spot) : IntVec3.Invalid;
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=drips hashedRoofed={roofed} outsideSeeps={seeps} "
+                + $"spot={(spot.IsValid ? spot.x + "," + spot.z : "none")} camera={(camera.IsValid ? camera.x + "," + camera.z : "none")} "
+                + $"warm={map.mapTemperature.OutdoorTemp > 0f} setting={QwSetting("caveDrips") ?? "?"} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "Force: QW tumbleweed outside (CP-03)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void TumbleweedOutside() => Run(ForceTag, "weed", map =>
+        {
+            Type wild = QW("QWWild"), weedType = wild == null ? null : AccessTools.Inner(wild, "Weed");
+            var weeds = AccessTools.Field(wild, "weeds")?.GetValue(null) as System.Collections.IList;
+            MethodInfo read = AccessTools.Method(QW("QWEffects"), "Read", new[] { typeof(Map) });
+            if (weedType == null || weeds == null || read == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{ForceTag}action=weed failed=Quiet Wonders' tumbleweeds not found");
+                return;
+            }
+            object env = read.Invoke(null, new object[] { map });
+            var wind = (Vector3)(AccessTools.Field(env.GetType(), "windDir")?.GetValue(env) ?? Vector3.right);
+            for (int i = weeds.Count - 1; i >= 0; i--)
+                if ((int)AccessTools.Field(weedType, "map").GetValue(weeds[i]) == map.uniqueID) weeds.RemoveAt(i);
+            object weed = Activator.CreateInstance(weedType, true);
+            var at = new IntVec3(map.Size.x / 2 - 15, 0, map.Size.z + 4);
+            void Set(string name, object value) => AccessTools.Field(weedType, name).SetValue(weed, value);
+            Set("map", map.uniqueID);
+            Set("pos", at.ToVector3Shifted());
+            Set("dir", new Vector3(wind.x < 0f ? -1f : 1f, 0f, 0f));
+            Set("size", 0.7f);
+            Set("maxTravel", 60f);
+            Set("phase", Rand.Range(0f, 100f));
+            Set("spin", 1f);
+            weeds.Add(weed);
+            IntVec3 camera = LookAt(map, at);
+            Log.Message($"{HorizonLog.Prefix}{ForceTag}action=weed at={at.x},{at.z} side={Side(map, at)} wind={N(wind.x, "0.00")},{N(wind.z, "0.00")} "
+                + $"camera={camera.x},{camera.z} terrain={Api.HorizonWorld.TerrainAt(map, at)?.defName} rock={Api.HorizonWorld.RockAt(map, at) != null} "
+                + $"setting={QwSetting("tumbleweeds") ?? "?"} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "QW places: report (CP-03)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void PlacesReport() => Run(PlacesTag, "report", map =>
+        {
+            Type places = QW("QWPlaces"), wild = QW("QWWild");
+            T Static<T>(Type type, string name) => type != null && AccessTools.Field(type, name)?.GetValue(null) is T v ? v : default;
+            string Sides(string list, string inner)
+            {
+                var items = Static<System.Collections.IList>(places, list);
+                FieldInfo cell = places == null ? null : AccessTools.Field(AccessTools.Inner(places, inner), "c");
+                if (items == null || cell == null) return "?";
+                int inside = 0, outside = 0, beyond = 0;
+                foreach (object item in items)
+                {
+                    switch (Side(map, (IntVec3)cell.GetValue(item)))
+                    {
+                        case "in": inside++; break;
+                        case "out": outside++; break;
+                        default: beyond++; break;
+                    }
+                }
+                return $"{inside}/{outside}/{beyond}";
+            }
+            Log.Message($"{HorizonLog.Prefix}{PlacesTag}shore={Sides("shore", "ShoreCell")} seeps={Sides("seeps", "Seep")} "
+                + $"pending={Static<System.Collections.IList>(places, "pending")?.Count.ToString() ?? "?"} "
+                + $"made foam={Static<int>(places, "FoamMade")} wet={Static<int>(places, "WetMade")} drips={Static<int>(places, "DripsMade")} rings={Static<int>(places, "RingsMade")} "
+                + $"view={Api.HorizonView.ViewOf(map)} settings surf={QwSetting("surf") ?? "?"} caveDrips={QwSetting("caveDrips") ?? "?"} "
+                + $"alone surf={Compat_QuietWonders.DevSurfAlone} drips={Compat_QuietWonders.DevDripsAlone} blocksRead={Compat_QuietWonders.DevBlocksRead} "
+                + $"shoreSlices={Compat_QuietWonders.DevShoreSlices} cells={Compat_QuietWonders.DevShoreCells} filled={Compat_QuietWonders.DevShoreFilled} "
+                + $"openSea={Compat_QuietWonders.DevShoreOpenSea} | in/out/beyond; alone: calls run as Quiet Wonders alone (nothing to find outside)");
+            var weeds = Static<System.Collections.IList>(wild, "weeds");
+            Type weedType = wild == null ? null : AccessTools.Inner(wild, "Weed");
+            var line = new StringBuilder($"{HorizonLog.Prefix}{WeedsTag}made={Static<int>(wild, "WeedsMade")} stops={Static<int>(wild, "WeedStops")} "
+                + $"breaks={Static<int>(wild, "WeedBreaks")} last={Static<string>(wild, "WeedLast")} setting={QwSetting("tumbleweeds") ?? "?"} |");
+            int alive = 0;
+            if (weeds != null && weedType != null)
+                foreach (object weed in weeds)
+                {
+                    object Get(string name) => AccessTools.Field(weedType, name).GetValue(weed);
+                    if ((int)Get("map") != map.uniqueID) continue;
+                    alive++;
+                    var pos = (Vector3)Get("pos");
+                    var c = new IntVec3(Mathf.FloorToInt(pos.x), 0, Mathf.FloorToInt(pos.z));
+                    line.Append($" weed at={N(pos.x)},{N(pos.z)} side={Side(map, c)} travelled={N((float)Get("travelled"))} blocks={Get("blocks")}");
+                }
+            if (alive == 0) line.Append(" none alive");
+            Log.Message(line.ToString());
+        });
+
         [DebugAction("Endless Horizon", "Force: date midsummer 13h", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void MidsummerDay() => ForceDate(Season.Summer, 13, "midsummer13h");
 
@@ -582,6 +897,46 @@ namespace EndlessHorizon
                 + $"can={Read<int>("frostCan")} inArea={inArea} outArea={outArea} scanned={scanned.minX},{scanned.minZ},{scanned.maxX},{scanned.maxZ} "
                 + $"alphaSun={N(Alpha("FrostSun"), "0.00")} alphaShade={N(Alpha("FrostShade"), "0.00")} "
                 + $"spot={(spot.IsValid ? spot.x + "," + spot.z : "none")} | {Conditions(map)}");
+        });
+
+        [DebugAction("Endless Horizon", "QW wet floors: report (HP-04)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void WetReport() => Run(WetTag, "report", map =>
+        {
+            Type floors = AccessTools.TypeByName("QuietWonders.QWFloors") ?? AccessTools.TypeByName("QWFloors");
+            Type effects = AccessTools.TypeByName("QuietWonders.QWEffects") ?? AccessTools.TypeByName("QWEffects");
+            if (floors == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{WetTag}report failed=no QWFloors");
+                return;
+            }
+            T Read<T>(string name) => AccessTools.Field(floors, name)?.GetValue(null) is T v ? v : default;
+            var cells = Read<HashSet<IntVec3>>("wetCells") ?? new HashSet<IntVec3>();
+            CellRect scanned = Read<CellRect>("wetView");
+            int inside = 0, outside = 0, inArea = 0, outArea = 0;
+            var defs = new Dictionary<string, int>();
+            foreach (IntVec3 c in cells)
+            {
+                if (c.InBounds(map))
+                {
+                    inside++;
+                    continue;
+                }
+                outside++;
+                string def = Api.HorizonWorld.TerrainAt(map, c)?.defName ?? "null";
+                defs[def] = defs.TryGetValue(def, out int n) ? n + 1 : 1;
+            }
+            if (scanned.Width > 0)
+                foreach (IntVec3 c in scanned)
+                    if (c.InBounds(map)) inArea++; else outArea++;
+            object wet = AccessTools.Method(effects, "Wetness", new[] { typeof(Map) })?.Invoke(null, new object[] { map });
+            Type mod = AccessTools.TypeByName("QuietWonders.QuietWondersMod") ?? AccessTools.TypeByName("QuietWondersMod");
+            object settings = mod == null ? null : AccessTools.Field(mod, "Settings")?.GetValue(null);
+            object on = settings == null ? null : AccessTools.Field(settings.GetType(), "wetFloors")?.GetValue(settings);
+            var outDefs = new List<string>();
+            foreach (KeyValuePair<string, int> e in defs) outDefs.Add(e.Key + ":" + e.Value);
+            Log.Message($"{HorizonLog.Prefix}{WetTag}report inside={inside} outside={outside} inArea={inArea} outArea={outArea} "
+                + $"scanned={scanned.minX},{scanned.minZ},{scanned.maxX},{scanned.maxZ} wetness={(wet is float f ? N(f, "0.00") : "?")} "
+                + $"setting={on ?? "?"} outsideFloors=[{string.Join(",", outDefs)}] | {Conditions(map)}");
         });
 
         [DebugAction("Endless Horizon", "Force: log conditions", allowedGameStates = AllowedGameStates.PlayingOnMap)]

@@ -35,6 +35,8 @@ namespace EndlessHorizon.Api
 
         public static int DrawingLevel => DrawFrame.Level;
 
+        public static IntVec3 PrintingCell => DrawFrame.PrintCell;
+
         public static Map DrawingMap => ExtensionMaps.DrawingMap;
 
         public static CellRect ViewOf(Map map)

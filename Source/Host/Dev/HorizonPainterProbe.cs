@@ -25,6 +25,25 @@ namespace EndlessHorizon
         [DebugAction("Endless Horizon", "Painter: test road north", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void TestRoadNorth() => TestRoadToward(IntVec3.North);
 
+        [DebugAction("Endless Horizon", "Painter: test road floor up to the edge (HP-04)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void PaveBand()
+        {
+            Map map = Find.CurrentMap;
+            IntVec3 outward = IntVec3.East, edge = EdgeMiddle(map, outward), across = new IntVec3(-outward.z, 0, outward.x);
+            IntVec3 start = edge - outward * (Designator_HorizonPainter.StartReach - 1);
+            TerrainDef floor = DefDatabase<TerrainDef>.GetNamedSilentFail("PavedTile") ?? TerrainDefOf.Concrete;
+            int paved = 0;
+            for (int a = -1; a <= 1; a++)
+                for (int k = 1; k < Designator_HorizonPainter.StartReach; k++)
+                {
+                    IntVec3 c = start + outward * k + across * a;
+                    Clear(map, c);
+                    map.terrainGrid.SetTerrain(c, floor);
+                    paved++;
+                }
+            Log.Message($"{HorizonLog.Prefix}EH_PAINTER band paved={paved} floor={floor.defName} from={start.x + 1},{start.z} to={edge.x},{edge.z}");
+        }
+
         private static IntVec3 EdgeMiddle(Map map, IntVec3 outward)
         {
             IReadOnlyList<IntVec3> edge = HorizonSpace.BoundaryCells(map);

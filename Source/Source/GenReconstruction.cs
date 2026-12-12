@@ -333,7 +333,7 @@ namespace EndlessHorizon
             Usable=RockMatch>=0.9f && TerrainMatch>=0.8f && Metrics.Acceptable;
             TopMismatches=string.Join(", ",misses.OrderByDescending(kv=>kv.Value).Take(3).Select(kv=>kv.Key+" "+kv.Value));
             Report=$"rock/open {RockMatch:P1} ({rockTotal} cells), terrain {TerrainMatch:P1}, outside evaluator {EvaluatorMatch:P1} ({terrainTotal} cells, water included), "+
-                $"usable {Usable}; rejected=[{string.Join(", ",Metrics.Rejections())}]; currentMapExact={Metrics.Exact}; seed={Context.Seed} ({Context.SeedSource}); initDraws={Context.InitDraws} ({Context.InitDrawsSource}); size={w}x{h}; applied=[{string.Join(",",Context.Applied)}];{Stacked()} gl=[{string.Join(",",Context.Geological)}]; unsupported=[{string.Join(",",Context.Unsupported.Distinct())}]; riverGate={Mutators?.RiverGate??"none"}; top misses [{TopMismatches}]; {Metrics.Summary()}";
+                $"usable {Usable}; rejected=[{string.Join(", ",Metrics.Rejections())}]; currentMapExact={Metrics.Exact}; seed={Context.Seed} ({Context.SeedSource}); initDraws={Context.InitDraws} ({Context.InitDrawsSource}); size={w}x{h}; applied=[{string.Join(",",Context.Applied)}];{Stacked()} gl=[{string.Join(",",Context.Geological)}]; unsupported=[{string.Join(",",Context.Unsupported.Distinct())}]; riverGate={Mutators?.RiverGate??"none"};{(Mutators?.StreamSearch!=null?" postTerrainSearch=["+Mutators.StreamSearch+"];":"")} top misses [{TopMismatches}]; {Metrics.Summary()}";
 #if EH_DEV
             Report+="; "+GenerationReference.Compare(map,Snapshot)+"; steps=["+Context.StepTrace()+"]";
 #endif
@@ -383,7 +383,7 @@ namespace EndlessHorizon
 
         internal TerrainDef BasicTerrain(IntVec3 c, float elev, float fert) => Evaluate(Context.Map, Context.BiomeAt(c.x,c.z), c, elev, fert);
 
-        private static bool Developed(Map map, IntVec3 c)
+        internal static bool Developed(Map map, IntVec3 c)
         {
             if (map.areaManager.Home != null && map.areaManager.Home[c]) return true;
             Building b = c.GetEdifice(map);

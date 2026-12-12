@@ -20,6 +20,7 @@ namespace EndlessHorizon
         public static bool SnowCpu;
         public static bool WeatherMaskUnderFog;
         public static bool FlatBorderLine;
+        public static bool SkipStreamSearch;
 #endif
         public static bool ForceMirror;
     }

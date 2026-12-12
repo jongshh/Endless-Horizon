@@ -91,6 +91,63 @@ namespace EndlessHorizon
         {
             Log.Message($"{HorizonLog.Prefix}EH_RWRIVER report {RealisticWaterRiver.Summary(Find.CurrentMap)}");
         }
+
+        [DebugAction("Endless Horizon", "RW: sheets outside report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void SheetsReport()
+        {
+            Map map = Find.CurrentMap;
+            object comp = Compat_RealisticWater.CompOf(map);
+            string Has(string name)
+            {
+                object v = comp == null ? null : HarmonyLib.AccessTools.Property(comp.GetType(), name)?.GetValue(comp);
+                return v?.ToString() ?? "?";
+            }
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS report {RealisticWaterSheets.Summary(map)} | rw anyMarsh={Has("AnyMarsh")} "
+                + $"anyRiver={Has("AnyRiver")} anyStill={Has("AnyStill")} anyHotSpring={Has("AnyHotSpring")}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: ground blends outside on/off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void GroundToggle()
+        {
+            RealisticWaterSheets.HiddenGround = !RealisticWaterSheets.HiddenGround;
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS groundHidden={RealisticWaterSheets.HiddenGround}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: marsh mist outside on/off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void MistToggle()
+        {
+            RealisticWaterSheets.HiddenMist = !RealisticWaterSheets.HiddenMist;
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS mistHidden={RealisticWaterSheets.HiddenMist}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: fireflies outside on/off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void FliesToggle()
+        {
+            RealisticWaterSheets.HiddenFlies = !RealisticWaterSheets.HiddenFlies;
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS fliesHidden={RealisticWaterSheets.HiddenFlies}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: hot springs outside on/off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void HotToggle()
+        {
+            RealisticWaterSheets.HiddenHot = !RealisticWaterSheets.HiddenHot;
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS hotHidden={RealisticWaterSheets.HiddenHot}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: force mist and fireflies outside on/off", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ForceLevels()
+        {
+            RealisticWaterSheets.ForceLevels = !RealisticWaterSheets.ForceLevels;
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS force={RealisticWaterSheets.ForceLevels}");
+        }
+
+        [DebugAction("Endless Horizon", "RW: rebuild bank and sheets outside", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void Rebuild()
+        {
+            Map map = Find.CurrentMap;
+            EndlessHorizon.Api.HorizonInfo.RequestRefresh(map, RealisticWaterBank.Owner, EndlessHorizon.Api.HorizonSpace.Bounds(map));
+            Log.Message($"{HorizonLog.Prefix}EH_RWSHEETS rebuild requested map={map.uniqueID}");
+        }
     }
 }
 #endif

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -14,7 +15,7 @@ using Verse.Noise;
 
 namespace EndlessHorizon
 {
-    internal static class Compat_RealisticRainOutside
+    internal static partial class Compat_RealisticRainOutside
     {
         private const string Owner = "realisticrain", Step = Owner + ".field";
 
@@ -41,8 +42,8 @@ namespace EndlessHorizon
 
         internal static string Enable(Harmony harmony, string modRoot = null)
         {
-            On = Puddles = false;
-            string problem, basinProblem;
+            On = Puddles = Snow = Shore = Reflections = ReflectionFeet = false;
+            string problem, basinProblem, snowProblem = "not set up", reflectionProblem = "not set up";
             try
             {
                 problem = Prepare(modRoot, out basinProblem, out MethodBase regenerate, out MethodBase materialGetter, out MethodBase simulate);
@@ -57,7 +58,25 @@ namespace EndlessHorizon
                         || !HorizonExtensions.RegisterBuildStep(Owner, Step, BuildSteps, new[] { "terrain.top", "weather.exposed", "surface.rock" })
                         || !HorizonExtensions.RegisterDraw(Owner, "before", BeforeDraw))
                         problem = "registration refused";
-                    else HorizonInfo.Observe(Owner, Changed);
+                    else
+                    {
+                        HorizonInfo.Observe(Owner, Changed);
+                        snowProblem = EnableSnow(harmony, modRoot);
+                        try { EnableShore(LoadedType("RealisticRivers.MapComponent_Rivers")); }
+                        catch (Exception ex)
+                        {
+                            Shore = false;
+                            ShoreDetail = "setup failed: " + ex.GetType().Name;
+                            Log.Error(IntegrationLog.Prefix + "Realistic Rain outside: the snow waterline with Realistic Water could not be set up and stays at +-0.85. " + ex);
+                        }
+                        try { reflectionProblem = EnableReflections(modRoot); }
+                        catch (Exception ex)
+                        {
+                            Reflections = ReflectionFeet = false;
+                            reflectionProblem = "setup failed: " + ex.GetType().Name;
+                            Log.Error(IntegrationLog.Prefix + "Realistic Rain outside: the puddle reflections could not be set up and stay off. " + ex);
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -74,7 +93,20 @@ namespace EndlessHorizon
             Puddles = basinProblem == null;
             On = true;
             Detail = "on: wet ground, " + (Puddles ? "puddles (toxic, blood and ice tints)" : "no puddles (" + basinProblem + ")")
-                + ", raindrop rings, splashes; left out: snow patches, puddle reflections, flood cover";
+                + ", raindrop rings, splashes, " + (Snow ? "snow patches" : "no snow patches (" + snowProblem + ")")
+                + "; snow waterline from Realistic Water's shore: " + (Shore ? "on" : "off (" + ShoreDetail + ")")
+                + "; puddle reflections: " + (Reflections ? ReflectionDetail : "off (" + reflectionProblem + ")")
+                + "; left out: flood cover";
+            return null;
+        }
+
+        private static Type LoadedType(string fullName)
+        {
+            foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type t = a.GetType(fullName, false);
+                if (t != null) return t;
+            }
             return null;
         }
 
@@ -210,8 +242,27 @@ namespace EndlessHorizon
             internal bool AnchorCorner;
             internal readonly HashSet<CellRect> Strips = new HashSet<CellRect>();
             internal int Straddling;
+            internal const byte SnowClosed = 0, SnowLand = 1, SnowWater = 2, SnowClosedLand = 3, SnowClosedWater = 4;
+            internal byte[] SnowKind;
+            internal int SnowCount;
+            internal int[] SnowCell, SnowTexel, SnowSpans;
+            internal byte[] SnowQuadrant;
+            internal bool[] SnowAnchorRows, SnowAnchorColumns;
+            internal bool SnowAnchorCorner;
+            internal readonly HashSet<CellRect> SnowStrips = new HashSet<CellRect>();
+            internal byte[] ShoreLand, ShoreWater, ShoreClosed, ShoreClosedOff;
+            internal int[] ShoreWaterRef, ShoreClosedRef, ShoreTarget, ShoreOwn, ShoreFirst, ShoreNear;
+            internal int[] StitchRef, StitchEdge;
+            internal byte[] StitchOwn;
+            internal float[] StitchWeight;
+            internal bool[] StitchOpen;
+            internal int ShoreQuadrants, ShorePieces;
+            internal double ShoreWorkMs, ShoreLongestMs;
+            internal int[] FeetCells;
 
             internal int Index(int x, int z) => (z + South) * GW + x + West;
+
+            internal static bool Open(byte snowKind) => snowKind == SnowLand || snowKind == SnowWater;
 
             internal bool Covers(CellRect r) => r.minX >= -West && r.maxX < East && r.minZ >= -South && r.maxZ < North;
 
@@ -250,10 +301,12 @@ namespace EndlessHorizon
             }
             KnowEveryDef();
             var g = new RainGrid { Shape = shape, W = shape.W, H = shape.H, Band = band, End = end };
-            RealisticRainRules.Coverage(g.W, g.H, end, Section.Size, out g.West, out g.South, out g.East, out g.North);
+            RealisticRainRules.Coverage(g.W, g.H, Snow ? ring : end, Section.Size, out g.West, out g.South, out g.East, out g.North);
             g.GW = g.West + g.East;
             g.GH = g.South + g.North;
             g.Kind = new byte[g.GW * g.GH];
+            if (Snow) g.SnowKind = new byte[g.GW * g.GH];
+            var snowCells = Snow ? new List<int>() : null;
             Perlin noise = Puddles ? RealisticRainRules.BasinNoise(map.ConstantRandSeed) : null;
             var top = new TerrainDef[g.GW];
             float[] open = new float[g.GW], distance = new float[g.GW], outside = new float[g.GW];
@@ -263,6 +316,8 @@ namespace EndlessHorizon
             var fades = new List<float>();
             var buckets = new List<float>();
             var quadrants = new List<byte>();
+            ShoreBuild shore = Shore && snowCells != null ? new ShoreBuild(g) : null;
+            List<int> feet = Reflections && ReflectionFeet ? new List<int>() : null;
             for (int z = -g.South; z < g.North; z++)
             {
                 var row = new CellRect(-g.West, z, g.GW, 1);
@@ -276,6 +331,17 @@ namespace EndlessHorizon
                     {
                         g.Kind[cell] = RainGrid.Inside;
                         continue;
+                    }
+                    if (feet != null && FeetCell(g, x, z, outside[i], distance[i])) feet.Add(cell);
+                    if (snowCells != null && outside[i] == 1f && top[i] != null)
+                    {
+                        bool wet = top[i].IsWater;
+                        if (open[i] == 1f)
+                        {
+                            g.SnowKind[cell] = wet ? RainGrid.SnowWater : RainGrid.SnowLand;
+                            if (!wet) snowCells.Add(cell);
+                        }
+                        else g.SnowKind[cell] = wet ? RainGrid.SnowClosedWater : RainGrid.SnowClosedLand;
                     }
                     float fade = RealisticRainRules.Fade(distance[i], band, end);
                     if (fade <= 0f || outside[i] != 1f || open[i] != 1f || top[i] == null) continue;
@@ -297,8 +363,16 @@ namespace EndlessHorizon
                     quadrants.Add((byte)q);
                     texels.Add(RealisticRainRules.TexelOf(x, z, tw));
                 }
+                if (shore != null && !shore.Failed) ShoreRow(map, row, z, shore, top);
                 if (((z + g.South) & 3) == 3) yield return false;
             }
+            if (shore != null && !shore.Failed)
+            {
+                IEnumerator<bool> steps = shore.Steps().GetEnumerator();
+                while (ShoreStep(steps, shore)) yield return false;
+                ShoreFinish(g, shore, snowCells.Count);
+            }
+            g.FeetCells = feet?.ToArray();
             g.LiveCount = cells.Count;
             g.LiveCell = cells.ToArray();
             g.LiveKind = kinds.ToArray();
@@ -307,6 +381,7 @@ namespace EndlessHorizon
             g.LiveBucket = buckets.ToArray();
             g.LiveQuadrant = quadrants.ToArray();
             g.LiveSnow = new byte[g.LiveCount];
+            if (snowCells != null) SnowCells(g, snowCells);
             yield return false;
             Edges(g);
             Anchors(g);
@@ -374,6 +449,7 @@ namespace EndlessHorizon
             internal SectionLayer Layer;
             internal RainMap State;
             internal int Quadrant;
+            internal bool Snow;
         }
 
         private static Regen regenerating;
@@ -384,7 +460,8 @@ namespace EndlessHorizon
             regenerating = null;
             try
             {
-                if (!On || __instance.GetType() != layerType) return;
+                Type type = __instance.GetType();
+                if (!On || type != layerType && (!Snow || type != snowLayerType)) return;
                 Section section = layerSection(__instance);
                 Map map = section?.map;
                 if (map == null || !StandIn(map, section)) return;
@@ -394,6 +471,7 @@ namespace EndlessHorizon
                 {
                     Map = map, Layer = __instance, State = maps.GetValue(map, _ => new RainMap()),
                     Quadrant = RealisticRainRules.QuadrantOf(rect.minX, rect.minZ),
+                    Snow = type == snowLayerType,
                 };
             }
             catch (Exception ex)
@@ -494,7 +572,7 @@ namespace EndlessHorizon
         private static Texture2D NewTexture(int w, int h, string name, FilterMode filter) =>
             new Texture2D(w, h, TextureFormat.RGBA32, false, true) { name = name, filterMode = filter, wrapMode = TextureWrapMode.Clamp };
 
-        internal sealed class RainMap
+        internal sealed partial class RainMap
         {
             internal readonly Material[] Mats = new Material[4];
             internal readonly Texture2D[] Tex = new Texture2D[4];
@@ -515,8 +593,9 @@ namespace EndlessHorizon
                 if (!(matField.GetValue(null) is Material rr)) return null;
                 Ids();
                 var m = new Material(rr) { name = "EndlessHorizon_RealisticRain_" + RealisticRainRules.QuadrantNames[q] };
-                m.SetTexture(thingsTexId, Empty());
-                m.SetVector(reflId, Vector4.zero);
+                bool reflect = Reflections && !ReflectionFailed;
+                m.SetTexture(thingsTexId, reflect ? ThingsPicture() : Empty());
+                if (!reflect) m.SetVector(reflId, Vector4.zero);
                 Mats[q] = m;
                 Bind(this, q, false);
                 Bound = -1;
@@ -533,6 +612,8 @@ namespace EndlessHorizon
                     Mats[q] = null;
                     Px[q] = null;
                 }
+                FreeSnow();
+                FreeFeet();
                 if (Black != null) UnityEngine.Object.Destroy(Black);
                 Black = null;
                 Grid = null;
@@ -554,7 +635,7 @@ namespace EndlessHorizon
                 return;
             }
             m.SetTexture(dataTexId, tex);
-            m.SetTexture(baseTexId, st.Black);
+            m.SetTexture(baseTexId, FeetFor(st, q));
             m.SetVector(mapSizeId, RealisticRainRules.MapSizeOf(q, tex.width, tex.height));
         }
 
@@ -603,9 +684,10 @@ namespace EndlessHorizon
         {
             if (!On) return;
             RainGrid g = grids.Current(map);
-            if (g == null || !(activeField.GetValue(null) is Map active) || active != map) return;
-            if (HorizonExtensions.StateOf(Owner) != "active") return;
+            if (g == null || HorizonExtensions.StateOf(Owner) != "active") return;
             RainMap st = maps.GetValue(map, _ => new RainMap());
+            if (Snow) SnowBeforeDraw(map, view, g, st);
+            if (!(activeField.GetValue(null) is Map active) || active != map) return;
             if (st.Failed) return;
             try
             {
@@ -618,6 +700,7 @@ namespace EndlessHorizon
                 }
                 if (HorizonInfo.Revision(map, "surface.snow") != g.SnowRevision) st.Dirty = true;
                 if (st.Dirty && Seen(g, view)) Refresh(map, st);
+                if (Reflections && !Hidden && !st.ReflectionFailed) ReflectionsBeforeDraw(map, view, g, st);
             }
             catch (Exception ex)
             {
@@ -734,6 +817,7 @@ namespace EndlessHorizon
                 if (maps.TryGetValue(map, out RainMap st)) st.Free();
                 maps.Remove(map);
             }
+            else if (id == "settings") settingsSeen++;
         }
 
         private static string N(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
@@ -759,8 +843,129 @@ namespace EndlessHorizon
             return head + $" band={g.Band} end={g.End} box=W{g.West}/S{g.South}/E{g.East}/N{g.North} strips={g.Strips.Count} inView={inView}"
                 + $" straddling={g.Straddling} texels={texels} live={g.LiveCount} water={g.WaterCount} edge={g.EdgeTexel.Length}"
                 + $" refreshes={st?.Refreshes ?? 0} refreshMs={N(st?.RefreshMs ?? 0)} uploadMs={N(st?.UploadMs ?? 0)} longestMs={N(st?.LongestMs ?? 0)}"
-                + $" samples={st?.Table.Samples ?? 0} kinds={kindFactors.Count} failed={st?.Failed ?? false} detail=\"{Detail}\"";
+                + $" samples={st?.Table.Samples ?? 0} kinds={kindFactors.Count} failed={st?.Failed ?? false} |{ReflectionSummary(g, st)} | {SnowSummary(map)} detail=\"{Detail}\"";
         }
+
+#if EH_DEV
+        internal static string CellReport(Map map, ICollection<IntVec3> cells)
+        {
+            RainGrid g = map == null ? null : grids.Current(map);
+            if (g == null) return "grid=none";
+            maps.TryGetValue(map, out RainMap st);
+            var near = new HashSet<IntVec3>();
+            foreach (IntVec3 c in cells)
+                for (int dz = -3; dz <= 3; dz++)
+                    for (int dx = -3; dx <= 3; dx++)
+                    {
+                        var n = new IntVec3(c.x + dx, 0, c.z + dz);
+                        if (!cells.Contains(n)) near.Add(n);
+                    }
+            var floors = new HashSet<TerrainDef>();
+            foreach (IntVec3 c in cells)
+                if (HorizonWorld.TerrainAt(map, c) is TerrainDef t) floors.Add(t);
+            return "road[" + Cells(g, st, cells) + "] near[" + Cells(g, st, near) + "] map[" + MapCells(map, g) + "] sameFloor[" + SameFloor(map, g, floors) + "] edge[" + Edge(map, g, st, cells) + "]";
+        }
+
+        private static string Edge(Map map, RainGrid g, RainMap st, ICollection<IntVec3> cells)
+        {
+            MapComponent comp = ComponentOf(map);
+            var pixels = comp == null ? null : pixelsField.GetValue(comp) as Color32[];
+            var basin = comp == null ? null : basinField.GetValue(comp) as float[];
+            if (st == null || pixels == null || basin == null || pixels.Length != g.W * g.H) return "none";
+            var parts = new List<string>();
+            int slot = -1;
+            foreach (IntVec3 c in cells.OrderBy(c => HorizonSpace.DistanceFromPlayable(map, c)).ThenBy(c => c.z).ThenBy(c => c.x).Take(9))
+            {
+                int li = Array.BinarySearch(g.LiveCell, 0, g.LiveCount, g.Index(c.x, c.z));
+                if (li < 0) { parts.Add($"({c.x},{c.z}) not live"); continue; }
+                slot = st.Table.SlotFor(g.LiveKind[li], g.LiveSnow[li]);
+                Color32 px = st.Px[g.LiveQuadrant[li]][g.LiveTexel[li]];
+                IntVec3 m = HorizonSpace.NearestPlayable(map, c);
+                int mi = map.cellIndices.CellToIndex(m);
+                Color32 mp = pixels[mi];
+                parts.Add($"({c.x},{c.z}) b{g.LiveBucket[li]:0.0} r{px.r / 255f:0.00} | map({m.x},{m.z}) {map.terrainGrid.TerrainAt(mi).defName} b{RealisticRainRules.BucketOf(basin[mi]):0.0} r{mp.r / 255f:0.00}");
+            }
+            if (slot >= 0)
+                parts.Add("slot" + slot + " water/bucket " + string.Join(",", Enumerable.Range(0, RealisticRainRules.Buckets).Select(k => st.Table.Water(slot, k).ToString("0.00"))));
+            return string.Join("; ", parts);
+        }
+
+        private static string SameFloor(Map map, RainGrid g, HashSet<TerrainDef> floors)
+        {
+            MapComponent comp = ComponentOf(map);
+            var pixels = comp == null ? null : pixelsField.GetValue(comp) as Color32[];
+            var basin = comp == null ? null : basinField.GetValue(comp) as float[];
+            if (pixels == null || basin == null || pixels.Length != g.W * g.H) return "none";
+            int n = 0, open = 0;
+            double r = 0, gg = 0, b = 0;
+            int full = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                if (!floors.Contains(map.terrainGrid.TerrainAt(i))) continue;
+                n++;
+                Color32 px = pixels[i];
+                if (px.a != 255 || px.b != 0) continue;
+                open++;
+                r += px.r / 255.0;
+                gg += px.g / 255.0;
+                b += RealisticRainRules.BucketOf(basin[i]);
+                if (px.r >= 250) full++;
+            }
+            return $"defs={string.Join(",", floors.Select(f => f.defName))} cells={n} open={open} water={(open == 0 ? 0 : r / open):0.000} wet={(open == 0 ? 0 : gg / open):0.000} bucket={(open == 0 ? 0 : b / open):0.00} full={full}";
+        }
+
+        private static string MapCells(Map map, RainGrid g)
+        {
+            MapComponent comp = ComponentOf(map);
+            var pixels = comp == null ? null : pixelsField.GetValue(comp) as Color32[];
+            if (pixels == null || pixels.Length != g.W * g.H) return "none";
+            var count = new Dictionary<int, int>();
+            var r = new Dictionary<int, double>();
+            var gg = new Dictionary<int, double>();
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                Color32 px = pixels[i];
+                if (px.a != 255 || px.b != 0) continue;
+                int kind = KindOf(map.terrainGrid.TerrainAt(i));
+                if (kind < 0) continue;
+                count[kind] = count.TryGetValue(kind, out int n) ? n + 1 : 1;
+                r[kind] = (r.TryGetValue(kind, out double a) ? a : 0) + px.r / 255.0;
+                gg[kind] = (gg.TryGetValue(kind, out double b) ? b : 0) + px.g / 255.0;
+            }
+            return string.Join(" ", count.OrderBy(k => k.Key).Select(k => $"kind{k.Key}:{k.Value} water={r[k.Key] / k.Value:0.000} wet={gg[k.Key] / k.Value:0.000}"));
+        }
+
+        private static string Cells(RainGrid g, RainMap st, IEnumerable<IntVec3> cells)
+        {
+            int beyond = 0, closed = 0, live = 0, water = 0, inside = 0, texels = 0;
+            double wet = 0, standing = 0;
+            var defs = new Dictionary<string, int>();
+            foreach (IntVec3 c in cells)
+            {
+                if (c.x < -g.West || c.x >= g.East || c.z < -g.South || c.z >= g.North) { beyond++; continue; }
+                int cell = g.Index(c.x, c.z);
+                switch (g.Kind[cell])
+                {
+                    case RainGrid.Closed: closed++; continue;
+                    case RainGrid.Water: water++; continue;
+                    case RainGrid.Inside: inside++; continue;
+                }
+                live++;
+                int li = Array.BinarySearch(g.LiveCell, 0, g.LiveCount, cell);
+                if (li < 0 || st?.Grid != g) continue;
+                Color32 px = st.Px[g.LiveQuadrant[li]][g.LiveTexel[li]];
+                texels++;
+                wet += px.g / 255.0;
+                standing += px.r / 255.0;
+                int kind = g.LiveKind[li], slot = st.Table.SlotFor(kind, g.LiveSnow[li]);
+                string key = $"kind{kind}(f{kindFactors[kind]:0.00},slot{slot},wet{st.Table.Wet(slot):0.00},fade{g.LiveFade[li]:0.00})";
+                defs[key] = defs.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
+            return $"cells={beyond + closed + live + water + inside} beyond={beyond} closed={closed} live={live} water={water} inside={inside}"
+                + $" texels={texels} wet={(texels == 0 ? 0 : wet / texels):0.000} water={(texels == 0 ? 0 : standing / texels):0.000}"
+                + $" kinds=[{string.Join(" ", defs.Select(d => d.Key + ":" + d.Value))}]";
+        }
+#endif
 
         internal static MapComponent ComponentOfMap(Map map) => map == null || compType == null ? null : ComponentOf(map);
 

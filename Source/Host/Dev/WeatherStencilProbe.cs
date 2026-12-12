@@ -10,6 +10,14 @@ namespace EndlessHorizon
 {
     internal static class WeatherStencilProbe
     {
+        [DebugAction("Endless Horizon", "WR: outside plant shadows as before (toggle and rebuild, CP-02)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ToggleWrShadows()
+        {
+            Compat_WeatherReimagined.ShadowsAsBefore = !Compat_WeatherReimagined.ShadowsAsBefore;
+            HorizonRegistry.InvalidateAll();
+            Log.Message($"{HorizonLog.Prefix}EH_WRSHADOW asBefore={Compat_WeatherReimagined.ShadowsAsBefore}");
+        }
+
         [DebugAction("Endless Horizon", "OG-01: weather mask under the dense fog as before (toggle and rebuild)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void ToggleMaskUnderFog()
         {

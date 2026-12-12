@@ -348,6 +348,14 @@ namespace EndlessHorizon
             Messages.Message($"Endless Horizon 6a: rock/open {r.RockMatch:P0}, terrain {r.TerrainMatch:P0}, outside evaluator {r.EvaluatorMatch:P0}, usable {r.Usable} ({r.Ms} ms). Details in the log.", MessageTypeDefOf.NeutralEvent, false);
         }
 
+        [DebugAction("Endless Horizon", "6a: generator match report without the GEN-09 draw search", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void GenReportWithoutSearch()
+        {
+            HorizonDebug.SkipStreamSearch = true;
+            try { GenReport(); }
+            finally { HorizonDebug.SkipStreamSearch = false; GenReconstruction.Forget(Find.CurrentMap); }
+        }
+
         [DebugAction("Endless Horizon", "Toggle: generator outside / 0.6 mirror (rebuild)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void ToggleForceMirror()
         {

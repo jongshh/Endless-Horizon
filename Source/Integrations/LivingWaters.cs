@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EndlessHorizon.Api;
@@ -13,13 +15,20 @@ namespace EndlessHorizon
     {
         private static Type fieldType, layerType, levelsType;
         private static MethodInfo peek, iceTouchedSince;
+        private static Func<TerrainDef, bool> naturallyImpassable;
+        private static Action<Map> riverFrame;
+        private static Func<Map, object> peekField;
+        private static Func<object, float> paceOf;
+        private static Action<float> setPace;
         private static MethodInfo fieldFor, classify, alongCorner, flavorOf, lakeAt, caveNear, swampNear;
         private static FieldInfo alongCells;
         private static AccessTools.FieldRef<object, Map> fieldMap;
         private static FieldInfo layerFieldVersion;
         private static PropertyInfo version, iceVersion, floodVersion;
+        private static Func<object, int> versionOf;
 
         private const string Owner = "livingwaters", Step = Owner + ".field", WaterScope = Owner + ".water";
+        internal const int OverReach = 16;
         private static readonly StepResult<OutsideWater> waters = new StepResult<OutsideWater>();
 
         internal static OutsideWater Building;
@@ -48,6 +57,11 @@ namespace EndlessHorizon
             if (layerFieldVersion?.FieldType != typeof(int)) layerFieldVersion = null;
             if (fieldMap == null || layerFieldVersion == null) fieldMap = null;
             version = AccessTools.Property(fieldType, "Version");
+            if (version?.GetMethod != null && version.PropertyType == typeof(int) && !version.GetMethod.IsStatic)
+            {
+                ParameterExpression boxed = Expression.Parameter(typeof(object));
+                versionOf = Expression.Lambda<Func<object, int>>(Expression.Property(Expression.Convert(boxed, fieldType), version), boxed).Compile();
+            }
             iceVersion = AccessTools.Property(fieldType, "IceVersion");
             floodVersion = AccessTools.Property(fieldType, "FloodVersion");
             peek = AccessTools.Method(fieldType, "Peek", new[] { typeof(Map) });
@@ -56,6 +70,11 @@ namespace EndlessHorizon
                 || flavorOf == null || flavorOf.ReturnType != typeof(byte) || lakeAt == null || caveNear == null || swampNear == null
                 || alongCells?.FieldType != typeof(float[]) || version?.PropertyType != typeof(int)
                 || iceVersion?.PropertyType != typeof(int) || floodVersion?.PropertyType != typeof(int)) return "WaterField members missing";
+            BindAnimation();
+            string sun = BindSun(layerType);
+            MethodInfo natural = AccessTools.Method(AccessTools.TypeByName("RimWorldRivers.RiverCrossing"), "NaturallyImpassable", new[] { typeof(TerrainDef) });
+            naturallyImpassable = natural != null && natural.IsStatic && natural.ReturnType == typeof(bool)
+                ? (Func<TerrainDef, bool>)Delegate.CreateDelegate(typeof(Func<TerrainDef, bool>), natural) : null;
             MethodInfo anyMarsh = AccessTools.PropertyGetter(fieldType, "AnyMarsh");
             MethodInfo glowHash = AccessTools.Method(layerType, "GlowHash", new[] { fieldType });
             if (anyMarsh == null || glowHash == null || glowHash.ReturnType != typeof(int)) return "AnyMarsh/GlowHash missing";
@@ -104,6 +123,22 @@ namespace EndlessHorizon
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(Compat_LivingWaters), prefix));
             }
             harmony.Patch(anyMarsh, postfix: new HarmonyMethod(typeof(Compat_LivingWaters), nameof(AnyMarshPostfix)));
+            if (versionOf != null && fieldMap != null)
+            {
+                foreach ((MethodInfo target, string postfix) in new[]
+                {
+                    (AccessTools.Method(fieldType, "Corner", two), nameof(CornerOver)),
+                    (AccessTools.Method(fieldType, "DeepCorner", two), nameof(DeepCornerOver)),
+                    (AccessTools.Method(fieldType, "IceCorner", two), nameof(IceCornerOver)),
+                    (alongCorner, nameof(AlongCornerOver)),
+                    (AccessTools.Method(fieldType, "AwayFromSea", two), nameof(AwayFromSeaOver)),
+                    (AccessTools.Method(fieldType, "MarshCorner", two), nameof(MarshCornerOver)),
+                    (AccessTools.Method(fieldType, "MarshReach", two), nameof(MarshReachOver)),
+                })
+                    harmony.Patch(target, postfix: new HarmonyMethod(typeof(Compat_LivingWaters), postfix));
+                OverOn = true;
+            }
+            PatchSun(harmony, sun);
             FloodSheet = PatchFloodSheet(harmony);
             LivingWatersRocks.Enable(harmony, fieldType, fieldFor, riversSettings);
             return Register(harmony);
@@ -261,7 +296,7 @@ namespace EndlessHorizon
 
         private static string Register(Harmony harmony)
         {
-            if (!HorizonExtensions.RegisterBuildStep(Owner, Step, BuildWaterSteps, new[] { "surface.frozen" })
+            if (!HorizonExtensions.RegisterBuildStep(Owner, Step, map => OwnOnly(BuildWaterSteps(map)), new[] { "surface.frozen" })
                 || !HorizonExtensions.RegisterScope(Owner, WaterScope, EnterWater)
                 || !HorizonExtensions.RegisterLayer(Owner, layerType, new[] { WaterScope }, Wanted, joinMapEdge: false, callDrawLayer: false)
                 || !HorizonExtensions.RegisterDraw(Owner, "before", BeforeDraw)) return "Section layout changed";
@@ -278,6 +313,7 @@ namespace EndlessHorizon
             OptionRedraws.Follow(harmony, Owner);
             HorizonInfo.Report(Owner, "flood sheet", FloodSheet ? "outside too" : "not recognized: the outside flood keeps vanilla's water");
             HorizonInfo.Report(Owner, "rocks outside", LivingWatersRocks.Detail);
+            HorizonInfo.Report(Owner, "sun outside", SunDetail);
             return null;
         }
 
@@ -318,6 +354,55 @@ namespace EndlessHorizon
             public bool[] Covered;
             public TerrainDef[] Flood;
             public WaterSeam Seam;
+
+            public float OverShare(int x, int z)
+            {
+                float share = 0f;
+                if (Shape != null)
+                {
+                    int d = Shape.OverInward(x, z);
+                    if (d < OverReach)
+                    {
+                        float t = d / (float)OverReach;
+                        share = 1f - t * t * (3f - 2f * t);
+                    }
+                }
+                if (Blind != null && x >= 0 && z >= 0 && x <= W && z <= H) share = Math.Max(share, Blind[z * (W + 1) + x]);
+                return share;
+            }
+
+            internal float[] Blind;
+
+            public bool OverNear(int x, int z)
+            {
+                if (Shape != null && Shape.OverNear(x, z)) return true;
+                if (Blind == null || x < 0 || z < 0 || x >= W || z >= H) return false;
+                int cw = W + 1;
+                return Blind[z * cw + x] > 0f || Blind[z * cw + x + 1] > 0f || Blind[(z + 1) * cw + x] > 0f || Blind[(z + 1) * cw + x + 1] > 0f;
+            }
+
+            public bool NearAt(string name, int x, int z)
+            {
+                for (int dz = -1; dz <= 0; dz++)
+                    for (int dx = -1; dx <= 0; dx++)
+                    {
+                        byte k = Kind[Idx(x + dx, z + dz)];
+                        if (name == "MovingNear" ? k == 2 : name == "StillNear" ? k == 1 : name == "OursNear" ? k == 1 || k == 2 : k == 3) return true;
+                    }
+                return false;
+            }
+
+            public byte FlavorNearAt(int x, int z)
+            {
+                byte b = 0;
+                for (int dz = -1; dz <= 0; dz++)
+                    for (int dx = -1; dx <= 0; dx++)
+                    {
+                        byte f = NearFlavor[Idx(x + dx, z + dz)];
+                        if (f > b) b = f;
+                    }
+                return b;
+            }
             internal bool[] DeepCells, Soggy;
             internal bool Reused;
             internal object Rocks;
@@ -550,6 +635,7 @@ namespace EndlessHorizon
         {
             FieldShape shape = FieldShape.Of(map);
             foreach (bool step in shape.ReadSteps(map)) yield return step;
+            foreach (bool step in shape.OverSteps(OverReach)) yield return step;
             int w = shape.W, h = shape.H, r = shape.Ring + Section.Size + 4;
             var o = new OutsideWater { Shape = shape.Rectangle ? null : shape, R = r, W = w, H = h, GW = w + 2 * r, GH = h + 2 * r };
             int n = o.GW * o.GH;
@@ -594,7 +680,7 @@ namespace EndlessHorizon
                         o.Covered ??= new bool[n];
                         o.Covered[i] = true;
                     }
-                    deep[i] = k != 0 && k != 3 && t.passability == Traversability.Impassable;
+                    deep[i] = k != 0 && k != 3 && (naturallyImpassable != null ? naturallyImpassable(t) : t.passability == Traversability.Impassable);
                     soggy[i] = k == 0 && t != null && (t.defName.Contains("Marsh") || t.defName.Contains("Mud"));
                     o.Flavor[i] = k != 0 && k != 4 ? FlavorOf(t) : (byte)0;
                     o.Roofed[i] = o.InMap(x, z) ? map.roofGrid.RoofAt(c)?.isNatural ?? false : HorizonWorld.RoofAt(map, c) != null;
@@ -649,6 +735,7 @@ namespace EndlessHorizon
                 o.Sea = sea;
             }
             o.Seam = o.Shape != null ? new WaterSeam(o.Shape) : new WaterSeam(w, h);
+            if (o.Shape != null) o.Seam.Over = o.OverShare;
             yield return false;
             foreach (bool step in o.Seam.CaptureSteps(field, new[] { "Corner", "DeepCorner", "IceCorner", "AlongCorner", "AwayFromSea", "NotFrozen",
                 "MarshCorner", "MarshReach", "MovingNear", "StillNear", "OursNear", "MarshNear", "FlavorNear" })) yield return step;
@@ -669,6 +756,12 @@ namespace EndlessHorizon
                 foreach (bool step in BuildMarshSteps(o, band)) yield return step;
                 foreach (bool step in FindLakeSteps(o, soggy, field, band)) yield return step;
             }
+
+            foreach (bool step in BlindSteps(o)) yield return step;
+            if (o.Blind != null) o.Seam.Over = o.OverShare;
+#if EH_DEV
+            if (DevBlindLog) LogBlind(o);
+#endif
 
             o.Along = new float[n];
             var realAlong = (float[])alongCells.GetValue(field);
@@ -850,6 +943,107 @@ namespace EndlessHorizon
                 }
             }
         }
+
+        internal const float BlindFrom = 1f, BlindTo = 2f;
+
+        internal static IEnumerable<bool> BlindSteps(OutsideWater o)
+        {
+#if EH_DEV
+            if (DevBlindOff) yield break;
+#endif
+            int cw = o.W + 1, done = 0;
+            float[] blind = null;
+            foreach ((int ex, int ez) in o.Seam.Corners())
+            {
+                float edge = BlindShare(BlindGap(o, ex, ez));
+                if (edge > 0f)
+                {
+                    blind ??= new float[cw * (o.H + 1)];
+                    for (int dz = 1 - OverReach; dz < OverReach; dz++)
+                    {
+                        int z = ez + dz;
+                        if (z < 0 || z > o.H) continue;
+                        for (int dx = 1 - OverReach; dx < OverReach; dx++)
+                        {
+                            int x = ex + dx;
+                            if (x < 0 || x > o.W || !o.OnMap(x, z)) continue;
+                            float t = Math.Max(Math.Abs(dx), Math.Abs(dz)) / (float)OverReach;
+                            float s = edge * (1f - t * t * (3f - 2f * t));
+                            int i = z * cw + x;
+                            if (s > blind[i]) blind[i] = s;
+                        }
+                    }
+                }
+                if ((++done & 255) == 0) yield return false;
+            }
+            o.Blind = blind;
+        }
+
+        internal static float BlindGap(OutsideWater o, int x, int z) => Math.Max(
+            Math.Max(Gap(o.Seam.Value("Corner", x, z), o.ShoreAt(x, z), 4f), Gap(o.Seam.Value("DeepCorner", x, z), o.DeepAt(x, z), 1.5f)),
+            Math.Max(Gap(o.Seam.Value("IceCorner", x, z), o.IceAt(x, z), 4f), Gap(o.Seam.Value("MarshCorner", x, z), o.MarshAt(x, z), 4f)));
+
+        private static float Gap(float own, float field, float top) => Math.Abs(Math.Min(own, top) - Math.Min(field, top));
+
+        internal static float BlindShare(float gap)
+        {
+            float t = Mathf.Clamp01((gap - BlindFrom) / (BlindTo - BlindFrom));
+            return t * t * (3f - 2f * t);
+        }
+
+#if EH_DEV
+        internal static bool DevBlindLog = true;
+
+        internal static bool DevBlindOff;
+
+        internal static void DevRefresh(Map map) => HorizonInfo.RequestRefresh(map, Owner, HorizonSpace.Bounds(map));
+
+        private static void LogBlind(OutsideWater o)
+        {
+            var bins = new int[7];
+            float[] edges = { 0.25f, 0.5f, 1f, 1.5f, 2f, 3f };
+            int count = 0, blindCorners = 0, mapCorners = 0;
+            float max = 0f;
+            (int x, int z) at = (0, 0);
+            foreach ((int x, int z) in o.Seam.Corners())
+            {
+                float gap = BlindGap(o, x, z);
+                int b = 0;
+                while (b < edges.Length && gap >= edges[b]) b++;
+                bins[b]++;
+                count++;
+                if (BlindShare(gap) > 0f) blindCorners++;
+                if (gap > max) { max = gap; at = (x, z); }
+            }
+            if (o.Blind != null) foreach (float s in o.Blind) if (s > 0f) mapCorners++;
+            Log.Message(IntegrationLog.Prefix + $"EH_LWBLIND edge corners={count} gaps <0.25:{bins[0]} <0.5:{bins[1]} <1:{bins[2]} <1.5:{bins[3]} <2:{bins[4]} <3:{bins[5]} >=3:{bins[6]}"
+                + $" max={max:0.00} at ({at.x},{at.z}) blind edge corners={blindCorners} map corners moved={mapCorners}");
+
+            var blind = new List<(int x, int z)>();
+            foreach ((int x, int z) c in o.Seam.Corners()) if (BlindShare(BlindGap(o, c.x, c.z)) > 0f) blind.Add(c);
+            var done = new bool[blind.Count];
+            for (int i = 0; i < blind.Count; i++)
+            {
+                if (done[i]) continue;
+                var run = new List<(int x, int z)> { blind[i] };
+                done[i] = true;
+                for (int k = 0; k < run.Count; k++)
+                    for (int j = 0; j < blind.Count; j++)
+                        if (!done[j] && Math.Max(Math.Abs(blind[j].x - run[k].x), Math.Abs(blind[j].z - run[k].z)) <= 2) { done[j] = true; run.Add(blind[j]); }
+                int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
+                float shore = 0f, deep = 0f, ice = 0f, marsh = 0f;
+                foreach ((int x, int z) in run)
+                {
+                    minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minZ = Math.Min(minZ, z); maxZ = Math.Max(maxZ, z);
+                    shore = Math.Max(shore, Gap(o.Seam.Value("Corner", x, z), o.ShoreAt(x, z), 4f));
+                    deep = Math.Max(deep, Gap(o.Seam.Value("DeepCorner", x, z), o.DeepAt(x, z), 1.5f));
+                    ice = Math.Max(ice, Gap(o.Seam.Value("IceCorner", x, z), o.IceAt(x, z), 4f));
+                    marsh = Math.Max(marsh, Gap(o.Seam.Value("MarshCorner", x, z), o.MarshAt(x, z), 4f));
+                }
+                Log.Message(IntegrationLog.Prefix + $"EH_LWBLIND run x={minX}..{maxX} z={minZ}..{maxZ} corners={run.Count} shore={shore:0.00} deep={deep:0.00} ice={ice:0.00} marsh={marsh:0.00}");
+            }
+        }
+#endif
 
         private sealed class AlongHeap
         {
@@ -1132,6 +1326,89 @@ namespace EndlessHorizon
             return false;
         }
 
+        internal static bool OverOn { get; private set; }
+
+        private static int ownOnly;
+        private static object innerField;
+        private static OutsideWater innerWater;
+        private static bool innerKnown;
+
+        private static IEnumerable<bool> OwnOnly(IEnumerable<bool> steps)
+        {
+            using IEnumerator<bool> e = steps.GetEnumerator();
+            while (true)
+            {
+                bool more;
+                ownOnly++;
+                try { more = e.MoveNext(); }
+                finally { ownOnly--; }
+                if (!more) yield break;
+                yield return e.Current;
+            }
+        }
+
+        private static OutsideWater Inner(object field)
+        {
+            if (ownOnly > 0 || field == null || !OverOn) return null;
+            if (!innerKnown || !ReferenceEquals(field, innerField))
+            {
+                innerField = field;
+                innerKnown = true;
+                Map map = fieldMap(field);
+                OutsideWater found = map == null ? null : waters.Current(map);
+                innerWater = found != null && (found.Shape != null || found.Blind != null) && HorizonInfo.IsActive(map) ? found : null;
+            }
+            return innerWater;
+        }
+
+        private static bool Fresh(OutsideWater o, object field) => versionOf(field) == o.Version;
+
+        private static void Forget()
+        {
+            innerField = null;
+            innerWater = null;
+            innerKnown = false;
+        }
+
+        private static void Over(object field, int x, int z, ref float result, Func<OutsideWater, int, int, float> extended)
+        {
+            if (Building != null) return;
+            OutsideWater o = Inner(field);
+            if (o == null) return;
+            float share = o.OverShare(x, z);
+            if (share > 0f && Fresh(o, field)) result = WaterSeam.Mix(result, extended(o, x, z), share);
+        }
+
+        public static void CornerOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.ShoreAt(x, z));
+        public static void DeepCornerOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.DeepAt(x, z));
+        public static void IceCornerOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.IceAt(x, z));
+        public static void AlongCornerOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.AlongAt(x, z));
+        public static void AwayFromSeaOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.SeaAt(x, z));
+        public static void MarshCornerOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.MarshAt(x, z));
+        public static void MarshReachOver(object __instance, int __0, int __1, ref float __result) => Over(__instance, __0, __1, ref __result, (o, x, z) => o.MarshReachAt(x, z));
+
+        private static void RebuildOverRows(Map map, OutsideWater o)
+        {
+            if (!OverOn || o == null || o.Shape == null && o.Blind == null || map?.mapDrawer == null) return;
+            try
+            {
+                var seen = new HashSet<Section>();
+                for (int z = 0; z < o.H; z++)
+                    for (int x = 0; x < o.W; x++)
+                    {
+                        if (!o.OverNear(x, z)) continue;
+                        Section section = map.mapDrawer.SectionAt(new IntVec3(x, 0, z));
+                        if (section == null || !seen.Add(section)) continue;
+                        SectionLayer layer = section.GetLayer(layerType);
+                        if (layer != null) layerFieldVersion.SetValue(layer, int.MinValue);
+                    }
+            }
+            catch (Exception ex)
+            {
+                Log.ErrorOnce(IntegrationLog.Prefix + "Living Waters: making the map's rows along a level's edge again failed; they keep Living Waters' own water until it redraws them. " + ex, 0x45484C58);
+            }
+        }
+
         private static OutsideWater EdgeRowWater(object field, int x, int z)
         {
             if (fieldMap == null || field == null) return null;
@@ -1192,19 +1469,33 @@ namespace EndlessHorizon
             return false;
         }
 
-        public static bool NotFrozenPrefix(int __0, int __1, ref float __result)
+        public static bool NotFrozenPrefix(object __instance, int __0, int __1, ref float __result)
         {
             OutsideWater o = Building;
-            if (o == null || (o.OnMap(__0, __1) && !o.Seam.IsEdge(__0, __1))) return true;
-            __result = o.Seam.IsEdge(__0, __1) ? o.Seam.Value("NotFrozen", __0, __1) : o.NotFrozenAt(__0, __1);
+            if (o == null)
+            {
+                o = Inner(__instance);
+                if (o == null || o.OverShare(__0, __1) < 1f || !Fresh(o, __instance)) return true;
+                __result = o.NotFrozenAt(__0, __1);
+                return false;
+            }
+            if (o.OnMap(__0, __1) && !o.Seam.IsEdge(__0, __1)) return true;
+            __result = o.Seam.IsEdge(__0, __1) && o.OverShare(__0, __1) < 1f ? o.Seam.Value("NotFrozen", __0, __1) : o.NotFrozenAt(__0, __1);
             return false;
         }
 
-        public static bool NearPrefix(int __0, int __1, MethodBase __originalMethod, ref bool __result)
+        public static bool NearPrefix(object __instance, int __0, int __1, MethodBase __originalMethod, ref bool __result)
         {
             OutsideWater o = Building;
-            if (o == null || !o.Seam.IsEdge(__0, __1)) return true;
-            __result = o.Seam.Value(__originalMethod.Name, __0, __1) != 0f;
+            if (o == null)
+            {
+                o = Inner(__instance);
+                if (o == null || o.OverShare(__0, __1) < 1f || !Fresh(o, __instance)) return true;
+                __result = o.NearAt(__originalMethod.Name, __0, __1);
+                return false;
+            }
+            if (!o.Seam.IsEdge(__0, __1)) return true;
+            __result = o.OverShare(__0, __1) >= 1f ? o.NearAt(__originalMethod.Name, __0, __1) : o.Seam.Value(__originalMethod.Name, __0, __1) != 0f;
             return false;
         }
 
@@ -1248,25 +1539,23 @@ namespace EndlessHorizon
             return false;
         }
 
-        public static bool FlavorNearPrefix(int __0, int __1, ref byte __result)
+        public static bool FlavorNearPrefix(object __instance, int __0, int __1, ref byte __result)
         {
             OutsideWater o = Building;
-            if (o != null && o.Seam.IsEdge(__0, __1))
+            if (o == null)
+            {
+                o = Inner(__instance);
+                if (o == null || o.OverShare(__0, __1) < 1f || !Fresh(o, __instance)) return true;
+                __result = o.FlavorNearAt(__0, __1);
+                return false;
+            }
+            if (o.Seam.IsEdge(__0, __1) && o.OverShare(__0, __1) < 1f)
             {
                 __result = (byte)o.Seam.Value("FlavorNear", __0, __1);
                 return false;
             }
-            if (o == null || o.OnMap(__0, __1)) return true;
-            byte b = 0;
-            for (int dz = -1; dz <= 0; dz++)
-            {
-                for (int dx = -1; dx <= 0; dx++)
-                {
-                    byte f = o.NearFlavor[o.Idx(__0 + dx, __1 + dz)];
-                    if (f > b) b = f;
-                }
-            }
-            __result = b;
+            if (o.OnMap(__0, __1) && !o.Seam.IsEdge(__0, __1)) return true;
+            __result = o.FlavorNearAt(__0, __1);
             return false;
         }
 
@@ -1398,17 +1687,23 @@ namespace EndlessHorizon
 
         private static void Changed(Map map, string id, CellRect area)
         {
+            OutsideWater before = id == "disposed" || id == Step ? waters.Current(map) : null;
+            Forget();
             if (id == "disposed")
             {
+                RebuildOverRows(map, before);
                 waters.Disposed(map);
                 watches.Remove(map);
+                sunStrips.Remove(map);
             }
             else if (id == Step)
             {
                 waters.Shown(map);
                 OutsideWater o = waters.Current(map);
+                if (before != null && before != o && (!FieldShape.Same(before.Shape, o?.Shape) || before.Blind != null)) RebuildOverRows(map, before);
                 if (o == null) return;
                 if (o.Shape == null) RebuildEdgeRows(map);
+                RebuildOverRows(map, o);
                 object field = fieldFor.Invoke(null, new object[] { map });
                 if ((int)version.GetValue(field) != o.Version || (int)floodVersion.GetValue(field) != o.FloodVersion)
                 {
@@ -1431,8 +1726,323 @@ namespace EndlessHorizon
             }
         }
 
+        private static void BindAnimation()
+        {
+            Type materials = AccessTools.TypeByName("RimWorldRivers.RiverMaterials");
+            MethodInfo frame = materials == null ? null : AccessTools.Method(materials, "FrameUpdate", new[] { typeof(Map) });
+            FieldInfo pace = materials == null ? null : AccessTools.Field(materials, "Pace");
+            PropertyInfo fieldPace = AccessTools.Property(fieldType, "Pace");
+            if (frame == null || !frame.IsStatic || pace == null || !pace.IsStatic || pace.FieldType != typeof(float) || fieldPace?.PropertyType != typeof(float) || peek == null)
+            {
+                riverFrame = null;
+                HorizonInfo.Report(Owner, "animation", "not recognised: outside water moves only while the map's own water is in view");
+                return;
+            }
+            riverFrame = (Action<Map>)Delegate.CreateDelegate(typeof(Action<Map>), frame);
+            peekField = (Func<Map, object>)Delegate.CreateDelegate(typeof(Func<Map, object>), peek);
+            ParameterExpression o = Expression.Parameter(typeof(object)), f = Expression.Parameter(typeof(float));
+            paceOf = Expression.Lambda<Func<object, float>>(Expression.Property(Expression.Convert(o, fieldType), fieldPace), o).Compile();
+            setPace = Expression.Lambda<Action<float>>(Expression.Assign(Expression.Field(null, pace), f), f).Compile();
+        }
+
+        private static void Animate(Map map)
+        {
+            try
+            {
+                object field = peekField(map);
+                setPace(field == null ? 1f : paceOf(field));
+                riverFrame(map);
+            }
+            catch (Exception ex)
+            {
+                riverFrame = null;
+                Log.Error(IntegrationLog.Prefix + "Living Waters outside: moving its water materials failed; outside water now moves only with the map's. " + ex);
+            }
+        }
+
+        private static Func<SectionLayer, bool> sunMoved;
+        private static Action<SectionLayer, bool> rebuildLayer;
+        private static AccessTools.FieldRef<object, float> sunExtent;
+        private static AccessTools.FieldRef<object, Vector2> sunBuilt, sunMiddle;
+        private static Func<Vector2> sunOffset;
+        private static Func<bool> takeRebuild;
+        private static Func<int> slotsUsed;
+        private static AccessTools.FieldRef<SectionLayer, Section> riversSection;
+
+        private const int SunCheckFrames = 10;
+        private const int SunViewMargin = 2;
+
+        internal const int SunSlotsPerFrame = 3;
+        internal const int SunSectionCells = Section.Size * Section.Size;
+
+        internal static string SunDetail { get; private set; } = "off";
+        internal static int SunRebuilds, SunChecks;
+        internal static double SunMs, SunMaxMs;
+#if EH_DEV
+        internal static double SunFrameMaxMs;
+        internal static readonly int[] SunSlotsCharged = new int[SunSlotsPerFrame + 1];
+        internal static int SunWaitFrames, SunWaitMax;
+#endif
+
+        private sealed class SunStrips
+        {
+            internal readonly List<SectionLayer> Layers = new List<SectionLayer>();
+            internal readonly HashSet<SectionLayer> Known = new HashSet<SectionLayer>();
+            internal readonly Queue<SectionLayer> Due = new Queue<SectionLayer>();
+            internal int NextCheck;
+            internal bool Checked;
+            internal Vector2 LastSun;
+            internal CellRect LastView;
+#if EH_DEV
+            internal readonly Dictionary<SectionLayer, int> RebuiltAt = new Dictionary<SectionLayer, int>();
+            internal int Waited;
+#endif
+        }
+
+        private static readonly ConditionalWeakTable<Map, SunStrips> sunStrips = new ConditionalWeakTable<Map, SunStrips>();
+
+        internal static string BindSun(Type layer)
+        {
+            sunMoved = null;
+            if (layer == null) return "SectionLayer_Rivers missing";
+            MethodInfo moved = AccessTools.DeclaredMethod(layer, "SunMoved", Type.EmptyTypes);
+            MethodInfo rebuild = AccessTools.DeclaredMethod(layer, "Rebuild", new[] { typeof(bool) });
+            FieldInfo extent = AccessTools.DeclaredField(layer, "sunLakeExtent"), built = AccessTools.DeclaredField(layer, "sunOffsetBuilt"),
+                middle = AccessTools.DeclaredField(layer, "sunLakeMiddle");
+            PropertyInfo offset = AccessTools.Property(AccessTools.TypeByName("RimWorldRivers.RiverMaterials"), "SunOffset");
+            Type dev = AccessTools.TypeByName("RimWorldRivers.RiversDev");
+            MethodInfo take = AccessTools.Method(dev, "TakeRebuild", Type.EmptyTypes);
+            if (moved == null || moved.IsStatic || moved.ReturnType != typeof(bool) || rebuild == null || rebuild.IsStatic
+                || extent?.FieldType != typeof(float) || built?.FieldType != typeof(Vector2) || middle?.FieldType != typeof(Vector2)
+                || offset?.PropertyType != typeof(Vector2) || offset.GetGetMethod(true)?.IsStatic != true) return "SunMoved, Rebuild or the sun fields missing";
+            if (AccessTools.Field(typeof(SectionLayer), "section")?.FieldType != typeof(Section)) return "SectionLayer.section missing";
+            ParameterExpression l = Expression.Parameter(typeof(SectionLayer)), force = Expression.Parameter(typeof(bool));
+            Func<SectionLayer, bool> movedCall = Expression.Lambda<Func<SectionLayer, bool>>(Expression.Call(Expression.Convert(l, layer), moved), l).Compile();
+            rebuildLayer = Expression.Lambda<Action<SectionLayer, bool>>(Expression.Call(Expression.Convert(l, layer), rebuild, force), l, force).Compile();
+            sunExtent = AccessTools.FieldRefAccess<float>(layer, "sunLakeExtent");
+            sunBuilt = AccessTools.FieldRefAccess<Vector2>(layer, "sunOffsetBuilt");
+            sunMiddle = AccessTools.FieldRefAccess<Vector2>(layer, "sunLakeMiddle");
+            sunOffset = Expression.Lambda<Func<Vector2>>(Expression.Property(null, offset)).Compile();
+            takeRebuild = take != null && take.IsStatic && take.ReturnType == typeof(bool) ? (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), take) : null;
+            slotsUsed = takeRebuild != null ? SlotCounter(dev) : null;
+            riversSection = AccessTools.FieldRefAccess<SectionLayer, Section>("section");
+            sunMoved = movedCall;
+            return null;
+        }
+
+        private static Func<int> SlotCounter(Type dev)
+        {
+            FieldInfo frame = AccessTools.DeclaredField(dev, "rebuildFrame"), count = AccessTools.DeclaredField(dev, "rebuilds");
+            if (frame == null || !frame.IsStatic || frame.FieldType != typeof(int) || count == null || !count.IsStatic || count.FieldType != typeof(int)) return null;
+            Expression now = Expression.Property(null, AccessTools.PropertyGetter(typeof(Time), nameof(Time.frameCount)));
+            return Expression.Lambda<Func<int>>(Expression.Condition(Expression.Equal(Expression.Field(null, frame), now), Expression.Field(null, count), Expression.Constant(0))).Compile();
+        }
+
+        internal static int SunSlots(CellRect strip) => Math.Min(SunSlotsPerFrame, Math.Max(1, (strip.Area + SunSectionCells - 1) / SunSectionCells));
+
+        internal static bool TakeSunSlots(int slots)
+        {
+            if (takeRebuild == null) return true;
+            if (slotsUsed != null && slotsUsed() + slots > SunSlotsPerFrame) return false;
+            for (int i = 0; i < slots; i++)
+                if (!takeRebuild()) return false;
+            return true;
+        }
+
+        private static void PatchSun(Harmony harmony, string bound)
+        {
+            MethodInfo regenerate = AccessTools.DeclaredMethod(layerType, "Regenerate", Type.EmptyTypes);
+            if (bound == null && regenerate == null) bound = "SectionLayer_Rivers.Regenerate missing";
+            if (bound != null)
+            {
+                sunMoved = null;
+                SunDetail = "not recognised (" + bound + "): the outside sun disc stays where its strip was made";
+#if EH_DEV
+                Log.Message(IntegrationLog.Prefix + "EH_LWSUN " + SunDetail);
+#endif
+                return;
+            }
+            harmony.Patch(regenerate, postfix: new HarmonyMethod(typeof(Compat_LivingWaters), nameof(SunRegeneratePostfix)) { priority = Priority.Last });
+            SunDetail = "follows the sun" + (takeRebuild == null ? " (Living Waters' rebuild budget not found: one strip a frame)"
+                : slotsUsed == null ? " (Living Waters' rebuild counter not found: slots taken one by one)" : "");
+#if EH_DEV
+            Log.Message(IntegrationLog.Prefix + "EH_LWSUN " + SunDetail);
+#endif
+        }
+
+        public static void SunRegeneratePostfix(SectionLayer __instance)
+        {
+            if (Building == null || sunMoved == null) return;
+            try
+            {
+                if (!(sunExtent(__instance) > 0f)) return;
+                Map map = riversSection(__instance)?.map;
+                if (map == null || IntegrationWater.AnyPlayable(map, riversSection(__instance).CellRect)) return;
+                SunStrips s = sunStrips.GetOrCreateValue(map);
+                if (!s.Known.Add(__instance)) return;
+                s.Layers.Add(__instance);
+                if (s.Layers.Count > 256) Prune(s);
+            }
+            catch (Exception ex) { SunFail("finding the outside lakes' sun disc", ex); }
+        }
+
+        private static void Prune(SunStrips s)
+        {
+            for (int i = s.Layers.Count - 1; i >= 0; i--)
+            {
+                SectionLayer layer = s.Layers[i];
+                if (layer.subMeshes.Count > 0 && sunExtent(layer) > 0f) continue;
+                s.Layers.RemoveAt(i);
+                s.Known.Remove(layer);
+#if EH_DEV
+                s.RebuiltAt.Remove(layer);
+#endif
+            }
+        }
+
+        private static void FollowSun(Map map, CellRect view, SunStrips s)
+        {
+            if (HorizonInfo.IsBuilding(map)) return;
+#if EH_DEV
+            long frameStarted = Stopwatch.GetTimestamp();
+#endif
+            try
+            {
+                if (s.Due.Count > 0)
+                {
+                    RebuildDue(map, s);
+                    return;
+                }
+                int frame = Time.frameCount;
+                if (frame < s.NextCheck) return;
+                s.NextCheck = frame + SunCheckFrames;
+                Vector2 sun = sunOffset();
+                if (s.Checked && sun == s.LastSun && view == s.LastView) return;
+                s.Checked = true;
+                s.LastSun = sun;
+                s.LastView = view;
+                SunChecks++;
+                Prune(s);
+                CellRect seen = view.ExpandedBy(SunViewMargin);
+                foreach (SectionLayer layer in s.Layers)
+                {
+                    if (!layer.Visible || !riversSection(layer).CellRect.Overlaps(seen)) continue;
+                    if (sunMoved(layer)) s.Due.Enqueue(layer);
+                }
+                if (s.Due.Count > 0) RebuildDue(map, s);
+            }
+            catch (Exception ex) { SunFail("moving the outside lakes' sun disc", ex); }
+#if EH_DEV
+            finally
+            {
+                double frameMs = (Stopwatch.GetTimestamp() - frameStarted) * 1000.0 / Stopwatch.Frequency;
+                if (frameMs > SunFrameMaxMs) SunFrameMaxMs = frameMs;
+            }
+#endif
+        }
+
+        private static void RebuildDue(Map map, SunStrips s)
+        {
+            SectionLayer layer;
+            while (true)
+            {
+                if (s.Due.Count == 0) return;
+                layer = s.Due.Peek();
+                if (layer.subMeshes.Count > 0 && sunExtent(layer) > 0f) break;
+                s.Due.Dequeue();
+#if EH_DEV
+                s.Waited = 0;
+#endif
+            }
+            int slots = SunSlots(riversSection(layer).CellRect);
+            if (!TakeSunSlots(slots))
+            {
+#if EH_DEV
+                s.Waited++;
+                SunWaitFrames++;
+                if (s.Waited > SunWaitMax) SunWaitMax = s.Waited;
+#endif
+                return;
+            }
+            s.Due.Dequeue();
+#if EH_DEV
+            s.Waited = 0;
+            SunSlotsCharged[slots]++;
+#endif
+            IDisposable scope = HorizonExtensions.Enter(map, WaterScope);
+            if (scope == null)
+            {
+                s.Due.Clear();
+                return;
+            }
+            long started = Stopwatch.GetTimestamp();
+            try { rebuildLayer(layer, true); }
+            finally { scope.Dispose(); }
+            double ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+            SunRebuilds++;
+            SunMs += ms;
+            if (ms > SunMaxMs) SunMaxMs = ms;
+#if EH_DEV
+            s.RebuiltAt[layer] = Time.frameCount;
+#endif
+            HorizonInfo.Report(Owner, "sun outside", $"{SunDetail}: {SunRebuilds} strips made again, {SunMs / SunRebuilds:F2} ms avg, {SunMaxMs:F2} ms max ({SunChecks} looks)");
+        }
+
+        private static void SunFail(string what, Exception ex)
+        {
+            if (sunMoved == null) return;
+            sunMoved = null;
+            Log.Error(IntegrationLog.Prefix + "Living Waters outside: " + what + " failed; the outside sun disc stays where its strip was made. " + ex);
+            SunDetail = "off: " + what + " failed (see the log)";
+            HorizonInfo.Report(Owner, "sun outside", SunDetail);
+        }
+
+#if EH_DEV
+        internal static IEnumerable<string> DevSunReport(Map map)
+        {
+            yield return $"EH_LWSUN {SunDetail}; rebuilds={SunRebuilds} looks={SunChecks} ms avg={(SunRebuilds > 0 ? SunMs / SunRebuilds : 0):F3} max={SunMaxMs:F3}"
+                + $" frameMaxMs={SunFrameMaxMs:F3} slots(1/2/3)={SunSlotsCharged[1]}/{SunSlotsCharged[2]}/{SunSlotsCharged[3]}"
+                + $" waitFrames={SunWaitFrames} waitMax={SunWaitMax} lwUsedNow={(slotsUsed != null ? slotsUsed().ToString() : "unread")}"
+                + (sunOffset != null ? $" sunOffset={sunOffset()}" : "") + $" frame={Time.frameCount}";
+            if (sunMoved == null || sunExtent == null) yield break;
+            if (sunStrips.TryGetValue(map, out SunStrips s))
+            {
+                foreach (SectionLayer layer in s.Layers)
+                {
+                    yield return "EH_LWSUN outside " + DevDisc(layer) + "; rebuilt "
+                        + (s.RebuiltAt.TryGetValue(layer, out int at) ? (Time.frameCount - at) + " frames ago" : "never (as made)");
+                }
+                yield return $"EH_LWSUN due={s.Due.Count} followed={s.Layers.Count} firstWaited={s.Waited}"
+                    + (s.Due.Count > 0 ? $" firstSlots={SunSlots(riversSection(s.Due.Peek()).CellRect)}" : "");
+            }
+            else yield return "EH_LWSUN no outside lake strip with a sun disc on this map";
+        }
+
+        internal static Type DevLayerType => layerType;
+
+        internal static string DevDisc(SectionLayer layer)
+        {
+            if (layer == null || sunMoved == null || !(sunExtent(layer) > 0f)) return null;
+            float extent = sunExtent(layer);
+            Vector2 middle = sunMiddle(layer), madeAt = middle + sunBuilt(layer) * extent, nowAt = middle + sunOffset() * extent;
+            return $"strip={riversSection(layer).CellRect} live={layer.subMeshes.Count > 0} extent={extent:F1} middle={middle} "
+                + $"disc made at {madeAt} now {nowAt} off by {(nowAt - madeAt).magnitude:F2} cells";
+        }
+
+        internal static void DevSunLook(Map map)
+        {
+            if (sunStrips.TryGetValue(map, out SunStrips s))
+            {
+                s.Checked = false;
+                s.NextCheck = 0;
+            }
+        }
+#endif
+
         private static void BeforeDraw(Map map, CellRect view)
         {
+            if (riverFrame != null && waters.Current(map) != null) Animate(map);
+            if (sunMoved != null && sunStrips.TryGetValue(map, out SunStrips sun) && sun.Layers.Count > 0) FollowSun(map, view, sun);
             RiversWatch watch = watches.GetOrCreateValue(map);
             if (Time.frameCount < watch.NextPoll) return;
             watch.NextPoll = Time.frameCount + PollFrames;
@@ -1451,7 +2061,7 @@ namespace EndlessHorizon
                 else if (ice != watch.LastIce)
                 {
                     FieldShape shape = FieldShape.Of(map);
-                    int w = shape.W, h = shape.H, d = 10;
+                    int w = shape.W, h = shape.H, d = waters.Current(map)?.Blind != null ? OverReach : 10;
                     CellRect[] bands = waters.Current(map)?.Shape != null ? new[] { new CellRect(0, 0, w, h) }
                         : new[] { new CellRect(0, 0, w, d), new CellRect(0, h - d, w, d), new CellRect(0, 0, d, h), new CellRect(w - d, 0, d, h) };
                     foreach (CellRect band in bands)
