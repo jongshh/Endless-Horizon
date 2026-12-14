@@ -156,7 +156,7 @@ namespace EndlessHorizon
             return true;
         }
 
-        internal static readonly string[] StripIds = { Vocabulary.TerrainSurface, Vocabulary.TerrainSnow };
+        internal static readonly string[] StripIds = { Vocabulary.TerrainSurface, Vocabulary.TerrainSnow, Vocabulary.TerrainThings };
 
         private static readonly Dictionary<string, Type> layerOf = new Dictionary<string, Type>(StringComparer.Ordinal);
 
@@ -176,7 +176,7 @@ namespace EndlessHorizon
         internal static void SetBuiltIn(string id, string state) => builtIn[id] = state;
 
         private static bool Own(string id) => id == Vocabulary.WaterSurface || id == Vocabulary.WaterDepth || id == Vocabulary.TerrainSurface
-            || id == Vocabulary.TerrainSnow;
+            || id == Vocabulary.TerrainSnow || id == Vocabulary.TerrainThings;
 
         private static bool ReplaceableNow(string id) => Own(id)
             || builtIn.TryGetValue(id, out string state) && state == "active" && !failures.ContainsKey(id);

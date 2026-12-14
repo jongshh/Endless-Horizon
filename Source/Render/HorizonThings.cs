@@ -118,6 +118,7 @@ namespace EndlessHorizon
         public sealed class BuildWork : IDisposable
         {
             internal SectionLayer Layer;
+            internal SectionLayer[] PartLayers;
             public int Printed, FogCells;
             public HorizonThingsChunk Result { get; internal set; }
             public IEnumerator<bool> Steps { get; internal set; }
@@ -125,11 +126,19 @@ namespace EndlessHorizon
             public void Dispose()
             {
                 Steps?.Dispose();
-                if (Layer == null) return;
-                foreach (LayerSubMesh sm in Layer.subMeshes)
-                    if (sm.mesh != null) UnityEngine.Object.Destroy(sm.mesh);
-                Layer.subMeshes.Clear();
+                Free(Layer);
                 Layer = null;
+                if (PartLayers != null)
+                    foreach (SectionLayer part in PartLayers) Free(part);
+                PartLayers = null;
+            }
+
+            private static void Free(SectionLayer layer)
+            {
+                if (layer == null) return;
+                foreach (LayerSubMesh sm in layer.subMeshes)
+                    if (sm.mesh != null) UnityEngine.Object.Destroy(sm.mesh);
+                layer.subMeshes.Clear();
             }
         }
 
@@ -155,20 +164,29 @@ namespace EndlessHorizon
             return true;
         }
 
-        public static BuildWork BeginBuild(HorizonSurface surface, CellRect rect, RockRender rocks, FogTint tint)
+        public static BuildWork BeginBuild(HorizonSurface surface, CellRect rect, RockRender rocks, FogTint tint, IReadOnlyList<CellRect> parts = null)
         {
             var work = new BuildWork();
-            work.Steps = BuildSteps(surface, rect, rocks, tint, work).GetEnumerator();
+            work.Steps = BuildSteps(surface, rect, rocks, tint, work, parts).GetEnumerator();
             return work;
         }
 
-        private static IEnumerable<bool> BuildSteps(HorizonSurface surface, CellRect rect, RockRender rocks, FogTint tint, BuildWork work)
+        private static IEnumerable<bool> BuildSteps(HorizonSurface surface, CellRect rect, RockRender rocks, FogTint tint, BuildWork work,
+            IReadOnlyList<CellRect> parts)
         {
             Map map = surface.Map;
             HorizonDomain domain = surface.Domain;
             int fogStart = surface.FogStart;
             bool printThings = HorizonDebug.Things && HorizonSettings.Current.things;
             SectionLayer layer = work.Layer = MakeScratchLayer(map);
+            SectionLayer[] partLayers = parts != null && parts.Count > 0 ? work.PartLayers = new SectionLayer[parts.Count] : null;
+            SectionLayer Into(IntVec3 cell)
+            {
+                if (partLayers == null) return layer;
+                for (int k = 0; k < parts.Count; k++)
+                    if (parts[k].Contains(cell)) return partLayers[k] ??= MakeScratchLayer(map);
+                return layer;
+            }
             var before = new List<int>();
             float maxDist = FogRamp.CoveredFrom(fogStart, surface.Ring, FogRamp.HiddenAlpha);
             bool anyFog = false;
@@ -180,15 +198,16 @@ namespace EndlessHorizon
                     continue;
                 }
                 float d = domain.Steps(c);
+                SectionLayer into = Into(c);
                 if (rocks != null)
                 {
                     if (d <= fogStart + 4)
                     {
-                        rocks.PrintEdgeShadow(layer, c);
+                        rocks.PrintEdgeShadow(into, c);
                     }
                     if (surface.OutsideRock(c.x, c.z))
                     {
-                        rocks.PrintRock(layer, c);
+                        rocks.PrintRock(into, c);
                         work.Printed++;
                         if (surface.Fogged(c))
                         {
@@ -202,7 +221,7 @@ namespace EndlessHorizon
                 {
                     bool hidden = surface.Fogged(c);
                     if (hidden) anyFog = true;
-                    if (d <= maxDist && !(hidden && !roadBuilding.seeThroughFog) && PrintRoadBuilding(layer, c, roadBuilding)) work.Printed++;
+                    if (d <= maxDist && !(hidden && !roadBuilding.seeThroughFog) && PrintRoadBuilding(into, c, roadBuilding)) work.Printed++;
                     continue;
                 }
                 if (!surface.TryThingSource(c, out IntVec3 src))
@@ -236,23 +255,23 @@ namespace EndlessHorizon
                         continue;
                     }
                     before.Clear();
-                    for (int m = 0; m < layer.subMeshes.Count; m++)
+                    for (int m = 0; m < into.subMeshes.Count; m++)
                     {
-                        before.Add(layer.subMeshes[m].verts.Count);
+                        before.Add(into.subMeshes[m].verts.Count);
                     }
                     try
                     {
                         DrawFrame.PrintCell = c;
-                        if (t.def.drawerType == DrawerType.RealtimeOnly) t.Graphic.Print(layer, t, 0f);
-                        else t.Print(layer);
+                        if (t.def.drawerType == DrawerType.RealtimeOnly) t.Graphic.Print(into, t, 0f);
+                        else t.Print(into);
                     }
                     catch (Exception ex)
                     {
                         surface.PrintFailed(t.def);
                         Log.Error($"{HorizonLog.Prefix}Printing {t.def.defName} outside the map failed; skipping this def.\n{ex}");
-                        for (int m = 0; m < layer.subMeshes.Count; m++)
+                        for (int m = 0; m < into.subMeshes.Count; m++)
                         {
-                            Truncate(layer.subMeshes[m], m < before.Count ? before[m] : 0);
+                            Truncate(into.subMeshes[m], m < before.Count ? before[m] : 0);
                         }
                         continue;
                     }
@@ -261,9 +280,9 @@ namespace EndlessHorizon
                         DrawFrame.PrintCell = IntVec3.Invalid;
                     }
                     var delta = new Vector3(c.x - src.x, 0f, c.z - src.z);
-                    for (int m = 0; m < layer.subMeshes.Count; m++)
+                    for (int m = 0; m < into.subMeshes.Count; m++)
                     {
-                        List<Vector3> verts = layer.subMeshes[m].verts;
+                        List<Vector3> verts = into.subMeshes[m].verts;
                         for (int v = m < before.Count ? before[m] : 0; v < verts.Count; v++)
                         {
                             verts[v] += delta;
@@ -302,7 +321,26 @@ namespace EndlessHorizon
                 }
             }
             layer.subMeshes.RemoveAll(sm => sm.verts.Count == 0 || sm.tris.Count == 0);
-            if (layer.subMeshes.Count == 0)
+            List<(CellRect, List<LayerSubMesh>)> printedParts = null;
+            if (partLayers != null)
+            {
+                for (int k = 0; k < partLayers.Length; k++)
+                {
+                    SectionLayer part = partLayers[k];
+                    if (part == null) continue;
+                    part.subMeshes.RemoveAll(sm => sm.verts.Count == 0 || sm.tris.Count == 0);
+                    if (part.subMeshes.Count == 0) continue;
+                    Bounds partBounds = parts[k].ExpandedBy(4).ToBounds();
+                    foreach (LayerSubMesh sm in part.subMeshes)
+                    {
+                        sm.FinalizeMesh(MeshParts.All);
+                        sm.mesh.bounds = partBounds;
+                        yield return false;
+                    }
+                    (printedParts ??= new List<(CellRect, List<LayerSubMesh>)>()).Add((parts[k], part.subMeshes));
+                }
+            }
+            if (layer.subMeshes.Count == 0 && printedParts == null)
             {
                 yield break;
             }
@@ -313,8 +351,9 @@ namespace EndlessHorizon
                 sm.mesh.bounds = bounds;
                 yield return false;
             }
-            work.Result = new HorizonThingsChunk(rect, layer.subMeshes);
+            work.Result = new HorizonThingsChunk(rect, layer.subMeshes, printedParts);
             work.Layer = null;
+            work.PartLayers = null;
         }
 
         private static int AddFog(HorizonSurface surface, CellRect rect, SectionLayer layer, FogTint fogTint)
@@ -399,19 +438,43 @@ namespace EndlessHorizon
     {
         public readonly CellRect Rect;
         public readonly List<LayerSubMesh> subMeshes;
+        public readonly List<(CellRect Strip, List<LayerSubMesh> Meshes)> Parts;
 
-        public HorizonThingsChunk(CellRect rect, List<LayerSubMesh> subMeshes)
+        public HorizonThingsChunk(CellRect rect, List<LayerSubMesh> subMeshes, List<(CellRect, List<LayerSubMesh>)> parts = null)
         {
             Rect = rect;
             this.subMeshes = subMeshes;
+            Parts = parts;
         }
 
-        public int Draw()
+        public IEnumerable<LayerSubMesh> AllMeshes
+        {
+            get
+            {
+                foreach (LayerSubMesh sm in subMeshes) yield return sm;
+                if (Parts == null) yield break;
+                foreach ((CellRect _, List<LayerSubMesh> meshes) in Parts)
+                    foreach (LayerSubMesh sm in meshes) yield return sm;
+            }
+        }
+
+        public int Draw() => Draw(null);
+
+        public int Draw(Predicate<CellRect> theirs)
+        {
+            int calls = DrawMeshes(subMeshes);
+            if (Parts != null)
+                for (int i = 0; i < Parts.Count; i++)
+                    if (theirs == null || !theirs(Parts[i].Strip)) calls += DrawMeshes(Parts[i].Meshes);
+            return calls;
+        }
+
+        private static int DrawMeshes(List<LayerSubMesh> meshes)
         {
             int calls = 0;
-            for (int i = 0; i < subMeshes.Count; i++)
+            for (int i = 0; i < meshes.Count; i++)
             {
-                LayerSubMesh sm = subMeshes[i];
+                LayerSubMesh sm = meshes[i];
                 if (sm.finalized && !sm.disabled)
                 {
                     Graphics.DrawMesh(sm.mesh, DrawFrame.Matrix, sm.material, sm.renderLayer);
@@ -423,11 +486,12 @@ namespace EndlessHorizon
 
         public void Dispose()
         {
-            foreach (LayerSubMesh sm in subMeshes)
+            foreach (LayerSubMesh sm in AllMeshes)
             {
                 UnityEngine.Object.Destroy(sm.mesh);
             }
             subMeshes.Clear();
+            Parts?.Clear();
         }
     }
 }

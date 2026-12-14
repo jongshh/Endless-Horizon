@@ -660,7 +660,8 @@ namespace EndlessHorizon
 
         internal static Dictionary<CellRect, List<Strip>> ByRect(List<Strip> shown)
         {
-            if (!ExtensionRegistry.Taken(Vocabulary.TerrainSurface) && !ExtensionRegistry.Taken(Vocabulary.TerrainSnow)) return null;
+            if (!ExtensionRegistry.Taken(Vocabulary.TerrainSurface) && !ExtensionRegistry.Taken(Vocabulary.TerrainSnow)
+                && !ExtensionRegistry.Taken(Vocabulary.TerrainThings)) return null;
             var at = new Dictionary<CellRect, List<Strip>>();
             foreach (Strip strip in shown)
             {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using Verse;
 
@@ -54,6 +55,19 @@ namespace EndlessHorizon
             Add("As above, So below II", "asabovesobelow", null, "AsAboveSoBelow.ABBands", () => Compat_AsAboveSoBelow.Enable(harmony), () => Compat_AsAboveSoBelow.Detail);
             Add("Surveillance Shift", "surveillanceshift", null, "SurveillanceShift.MapComponent_FogOfWar", () => Compat_SurveillanceShift.Enable(harmony), () => Compat_SurveillanceShift.Detail);
             Add("Realistic Water", "realisticwater", null, "RealisticRivers.MapComponent_Rivers", Compat_RealisticWater.Enable, () => Compat_RealisticWater.Detail);
+            Add("IsoRim Waylith", "isorim", null, "IsoRim.Api", () => (FromDll(IsoRimCompat, "Enable") ?? IsoRimDllMissing)(),
+                () => FromDll(IsoRimCompat, "get_Detail")?.Invoke() ?? "");
+        }
+
+        private const string IsoRimCompat = "EndlessHorizon.Compat_IsoRim";
+
+        private static string IsoRimDllMissing() =>
+            "EndlessHorizon.IsoRim.dll is not loaded (LoadFolders.xml loads it for IsoRim's package id Peren.IsoRim17)";
+
+        private static Func<string> FromDll(string type, string member)
+        {
+            MethodInfo method = GenTypes.GetTypeInAnyAssembly(type)?.GetMethod(member, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            return method == null ? null : (Func<string>)Delegate.CreateDelegate(typeof(Func<string>), method);
         }
 
         private static void Add(string name, string owner, string packageId, string typeName, Func<string> enable, Func<string> detail = null)

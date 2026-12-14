@@ -21,6 +21,8 @@ namespace EndlessHorizon
         public static bool WeatherMaskUnderFog;
         public static bool FlatBorderLine;
         public static bool SkipStreamSearch;
+        public static bool ThingParts;
+        public static bool ThingPartsHideOdd;
 #endif
         public static bool ForceMirror;
     }

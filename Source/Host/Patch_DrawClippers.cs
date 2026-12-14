@@ -13,6 +13,7 @@ namespace EndlessHorizon
         {
             if (!HorizonRegistry.IsActive(map))
             {
+                HorizonFog.UnbindGlobals(true);
                 return true;
             }
             if (ExtensionMaps.ExternalOwner(map) != null) return false;
@@ -24,6 +25,7 @@ namespace EndlessHorizon
                 DrawCost.Lap(DrawCost.Get);
                 if (HorizonDebug.HideRing)
                 {
+                    HorizonFog.UnbindGlobals(true);
                     PerfMeter.Frame(0);
                     return true;
                 }
@@ -33,6 +35,7 @@ namespace EndlessHorizon
                 PerfMeter.Frame(PerfMeter.Watch.Elapsed.TotalMilliseconds);
                 if (!drawn)
                 {
+                    HorizonFog.UnbindGlobals(true);
                     DrawCost.End();
                     return true;
                 }

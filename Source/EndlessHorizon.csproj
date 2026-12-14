@@ -6,9 +6,9 @@
     <Nullable>disable</Nullable>
     <AssemblyName>EndlessHorizon</AssemblyName>
     <RootNamespace>EndlessHorizon</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.1.1</Version>
     <AssemblyVersion>1.0.0.4</AssemblyVersion>
-    <InformationalVersion>1.0.1</InformationalVersion>
+    <InformationalVersion>1.0.1.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <OutputPath>../Assemblies/</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -25,6 +25,10 @@
   <Target Name="RequireGamePath" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(GameManaged)/Assembly-CSharp.dll')" Text="Set GameManaged (the RimWorld 1.7 install folder) using Local.props or Tools/Build.ps1 -GamePath." />
   </Target>
+  <ItemGroup>
+    <Compile Remove="Integrations/IsoRim/**" />
+    <None Remove="Integrations/IsoRim/**" />
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(HarmonyAssembly)</HintPath><Private>false</Private></Reference>

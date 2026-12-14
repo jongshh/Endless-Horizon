@@ -401,8 +401,13 @@ namespace EndlessHorizon
                 return false;
 #endif
             }
-            CurrentColor = FogColorFor(map);
-            float now = Time.realtimeSinceStartup;
+            int frame = Time.frameCount;
+            if (colourFrame != frame)
+            {
+                colourFrame = frame;
+                CurrentColor = FogColorFor(map);
+            }
+            float now = boundFrame == frame ? boundTime : Time.realtimeSinceStartup;
             if (Gpu)
             {
                 if (maskStale)
@@ -436,6 +441,52 @@ namespace EndlessHorizon
             if (clouds && now - lastUpdate > UpdateInterval) HorizonDebug.FogStaleDraws++;
 #endif
             return true;
+        }
+
+        private static readonly int MaskId = Shader.PropertyToID("_EHFogMask"), NoiseId = Shader.PropertyToID("_EHFogNoise"),
+            MapId = Shader.PropertyToID("_EHFogMap"), TimeId = Shader.PropertyToID("_EHFogTime"), ColorId = Shader.PropertyToID("_EHFogColor");
+        private int boundFrame = -1, colourFrame = -1;
+        private float boundTime;
+        private static int anyBoundFrame = -1;
+
+        internal void BindGlobals(int shiftZ)
+        {
+            int frame = Time.frameCount;
+            anyBoundFrame = frame;
+            if (boundFrame != frame)
+            {
+                boundFrame = frame;
+                boundTime = Time.realtimeSinceStartup;
+            }
+            HorizonSettings s = HorizonSettings.Current;
+            if (!Gpu || !(s?.fog ?? true) || HorizonDebug.HideFog)
+            {
+                Shader.SetGlobalVector(ColorId, Vector4.zero);
+                return;
+            }
+            if (colourFrame != frame)
+            {
+                colourFrame = frame;
+                CurrentColor = FogColorFor(map);
+            }
+            bool clouds = (s?.clouds ?? true) && !HorizonDebug.HideClouds;
+            Shader.SetGlobalTexture(MaskId, maskTex);
+            Shader.SetGlobalTexture(NoiseId, noiseTex);
+            Shader.SetGlobalVector(MapId, new Vector4(-reachCells, -reachCells + shiftZ, 1f / (texW * CellsPerPx), 1f / (texH * CellsPerPx)));
+            Shader.SetGlobalVector(TimeId, new Vector4(boundTime, clouds ? 1f : 0f, texW, texH));
+            Color c = CurrentColor;
+            Shader.SetGlobalVector(ColorId, new Vector4(c.r, c.g, c.b, 1f));
+        }
+
+#if EH_DEV
+        internal string GlobalsCheck() => $"corner=({-reachCells},{-reachCells}) cells={texW * CellsPerPx}x{texH * CellsPerPx} px={texW}x{texH} "
+            + $"gpu={Gpu} colour=({CurrentColor.r:F3},{CurrentColor.g:F3},{CurrentColor.b:F3}) sheetTime={(gpuMat != null ? gpuMat.GetFloat("_FogTime") : -1f):F2}";
+#endif
+
+        internal static void UnbindGlobals(bool unlessBound)
+        {
+            if (unlessBound && anyBoundFrame == Time.frameCount) return;
+            Shader.SetGlobalVector(ColorId, Vector4.zero);
         }
 
         public void Draw()

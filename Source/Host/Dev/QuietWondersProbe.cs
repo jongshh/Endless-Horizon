@@ -30,7 +30,7 @@ namespace EndlessHorizon
         }
 
         private const string CountTag = "EH_QWCOUNT ", FleckTag = "EH_QWFLECKS ", BoxTag = "EH_QWFLECKBOX ", ForceTag = "EH_QWFORCE ";
-        private const string TimeTag = "EH_QWTIME ", FrostTag = "EH_QWFROST ", WetTag = "EH_QWWET ";
+        private const string TimeTag = "EH_QWTIME ", FrostTag = "EH_QWFROST ", WetTag = "EH_QWWET ", FogTag = "EH_QWFOG ";
         private const string QuietWondersId = "choco.quietwonders", DefPrefix = "QW_";
         private const float NearCells = 3f;
         private const int HoldWeatherTicks = 10 * GenDate.TicksPerDay;
@@ -59,11 +59,14 @@ namespace EndlessHorizon
             new[] { "QWPlaces", "Surf" }, new[] { "QWPlaces", "FindShore" }, new[] { "QWPlaces", "Flush", "PlacesFlush" },
             new[] { "QWPlaces", "CaveDrips" }, new[] { "QWPlaces", "FindSeeps" },
             new[] { "QWWild", "Tumbleweeds" }, new[] { "QWWild", "Draw", "WildDraw" },
+            new[] { "QWPond", "PickBanks" }, new[] { "QWPond", "ScanBanks" }, new[] { "QWPond", "PickWater" }, new[] { "QWPond", "ScanWater" },
+            new[] { "QWFloors", "ScanWet" }, new[] { "QWPuddles", "ScanPuddles" },
+            new[] { "QWSky", "DrawFog" }, new[] { "QWSky", "FogScan" }, new[] { "QWLandscape", "FrostBlocksPass" }, new[] { "QWLandscape", "ScanFrostChunk" },
         };
 
         private static readonly Dictionary<FleckDef, Tally> tallies = new Dictionary<FleckDef, Tally>();
         private static readonly Dictionary<MethodBase, Cost> costs = new Dictionary<MethodBase, Cost>();
-        private static readonly string[] PondMethods = { "Frogs", "FindBanks", "Fish", "FindWater" };
+        private static readonly string[] PondMethods = { "Frogs", "FindBanks", "Fish", "FindWater", "PickBanks", "ScanBanks", "PickWater", "ScanWater" };
         private const string EhHarmonyId = "jongsh.endlesshorizon";
         private static int startFrame;
         private static readonly FieldInfo WeatherDuration = AccessTools.Field(typeof(WeatherDecider), "curWeatherDuration");
@@ -414,6 +417,9 @@ namespace EndlessHorizon
 
         [DebugAction("Endless Horizon", "Force: weather Rain", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void WeatherRain() => ForceWeather("Rain");
+
+        [DebugAction("Endless Horizon", "Force: weather Fog", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void WeatherFog() => ForceWeather("Fog");
 
         [DebugAction("Endless Horizon", "Force: snow depth 0.6", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void SnowDepth() => Run(ForceTag, "snow", map =>
@@ -870,6 +876,11 @@ namespace EndlessHorizon
                 return;
             }
             T Read<T>(string name) => AccessTools.Field(land, name)?.GetValue(null) is T v ? v : default;
+            if (AccessTools.Field(land, "frostBlocks") != null)
+            {
+                FrostBlocksReport(map, land);
+                return;
+            }
             var sun = Read<List<IntVec3>>("frostSunCells") ?? new List<IntVec3>();
             var shade = Read<List<IntVec3>>("frostShadeCells") ?? new List<IntVec3>();
             CellRect scanned = Read<CellRect>("frostView");
@@ -897,6 +908,126 @@ namespace EndlessHorizon
                 + $"can={Read<int>("frostCan")} inArea={inArea} outArea={outArea} scanned={scanned.minX},{scanned.minZ},{scanned.maxX},{scanned.maxZ} "
                 + $"alphaSun={N(Alpha("FrostSun"), "0.00")} alphaShade={N(Alpha("FrostShade"), "0.00")} "
                 + $"spot={(spot.IsValid ? spot.x + "," + spot.z : "none")} | {Conditions(map)}");
+        });
+
+        private static void FrostBlocksReport(Map map, Type land)
+        {
+            object Read(string name) => AccessTools.Field(land, name)?.GetValue(null);
+            var drawn = Read("frostDraw") as System.Collections.IList;
+            var all = Read("frostBlocks") as Array;
+            int sunIn = 0, sunOut = 0, shadeIn = 0, shadeOut = 0, inArea = 0, outArea = 0, blocks = 0, ours = 0;
+            int w = map.Size.x, h = map.Size.z;
+            IntVec3 spot = IntVec3.Invalid;
+            int best = int.MaxValue;
+            if (drawn != null && all != null)
+            {
+                int own = (w + 31) / 32 * ((h + 31) / 32);
+                foreach (object block in drawn)
+                {
+                    blocks++;
+                    if (Array.IndexOf(all, block) >= own) ours++;
+                    var cells = AccessTools.Field(block.GetType(), "cells").GetValue(block) as System.Collections.IList;
+                    var colors = AccessTools.Field(block.GetType(), "colors").GetValue(block) as List<Color32>;
+                    if (cells == null || colors == null) continue;
+                    FieldInfo cellAt = null, shadedAt = null;
+                    for (int i = 0; i < cells.Count; i++)
+                    {
+                        object cell = cells[i];
+                        cellAt ??= AccessTools.Field(cell.GetType(), "c");
+                        shadedAt ??= AccessTools.Field(cell.GetType(), "shaded");
+                        var c = (IntVec3)cellAt.GetValue(cell);
+                        bool inside = c.x >= 0 && c.z >= 0 && c.x < w && c.z < h;
+                        if (inside) inArea++; else outArea++;
+                        if (i * 4 >= colors.Count || colors[i * 4].a == 0) continue;
+                        bool shade = Convert.ToInt32(shadedAt.GetValue(cell)) == 1;
+                        if (inside)
+                        {
+                            if (shade) shadeIn++; else sunIn++;
+                            continue;
+                        }
+                        if (shade) shadeOut++; else sunOut++;
+                        var at = new IntVec3(Mathf.Clamp(c.x, 0, w - 1), 0, Mathf.Clamp(c.z, 0, h - 1));
+                        int d = Mathf.Abs(at.x - c.x) + Mathf.Abs(at.z - c.z);
+                        if (d < best)
+                        {
+                            best = d;
+                            spot = at;
+                        }
+                    }
+                }
+            }
+            float alpha = (Read("FrostMat") as Material)?.color.a ?? -1f;
+            Log.Message($"{HorizonLog.Prefix}{FrostTag}report sunIn={sunIn} sunOut={sunOut} shadeIn={shadeIn} shadeOut={shadeOut} "
+                + $"inArea={inArea} outArea={outArea} blocks={blocks} ehBlocks={ours} margin={Compat_QuietWonders.CellMargin} slots={all?.Length ?? -1} "
+                + $"alphaSun={N(alpha, "0.00")} alphaShade={N(alpha, "0.00")} "
+                + $"spot={(spot.IsValid ? spot.x + "," + spot.z : "none")} | {Conditions(map)}");
+        }
+
+        [DebugAction("Endless Horizon", "QW fog: report (QW-08)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void FogReport() => Run(FogTag, "report", map =>
+        {
+            Type sky = AccessTools.TypeByName("QuietWonders.QWSky") ?? AccessTools.TypeByName("QWSky");
+            if (sky == null)
+            {
+                Log.Message($"{HorizonLog.Prefix}{FogTag}report failed=no QWSky");
+                return;
+            }
+            object Read(string name) => AccessTools.Field(sky, name)?.GetValue(null);
+            object FieldOf(object of, string name) => of == null ? null : AccessTools.Field(of.GetType(), name)?.GetValue(of);
+            var pool = Read("fogPoolCell") as float[];
+            var keep = Read("fogKeepCell") as float[];
+            object mesh = Read("fogMesh"), picture = Read("fogB");
+            CellRect view = mesh == null ? default : (CellRect)AccessTools.Property(mesh.GetType(), "View").GetValue(mesh);
+            CellRect valid = picture == null ? default : (CellRect)FieldOf(picture, "valid");
+            var pix = FieldOf(picture, "pix") as Color32[];
+            bool has = picture != null && (bool)FieldOf(picture, "has");
+            int fogW = Read("fogW") is int fw ? fw : 0, fogH = Read("fogH") is int fh ? fh : 0;
+            object weight = AccessTools.Method(sky, "FogWeight", new[] { typeof(Map) })?.Invoke(null, new object[] { map });
+            int w = map.Size.x, h = map.Size.z, m = Compat_QuietWonders.CellMargin;
+            int inCells = 0, outCells = 0, inPool = 0, outPool = 0;
+            double inAlpha = 0, outAlpha = 0, outKeep = 0;
+            IntVec3 spot = IntVec3.Invalid;
+            int best = int.MaxValue;
+            CellRect r = view.Width > 0 && valid.Width > 0
+                ? CellRect.FromLimits(Math.Max(view.minX, valid.minX), Math.Max(view.minZ, valid.minZ), Math.Min(view.maxX, valid.maxX), Math.Min(view.maxZ, valid.maxZ))
+                : default;
+            if (has && pix != null && fogW > 0 && fogH > 0 && r.Width > 0 && r.Height > 0)
+            {
+                for (int z = r.minZ; z <= r.maxZ; z++)
+                    for (int x = r.minX; x <= r.maxX; x++)
+                    {
+                        int at = Compat_QuietWonders.PosMod(z, fogH) * (fogW + 1) + Compat_QuietWonders.PosMod(x, fogW);
+                        if (at >= pix.Length) continue;
+                        byte a = pix[at].a;
+                        bool inside = x >= 0 && z >= 0 && x < w && z < h;
+                        int cell = Compat_QuietWonders.LayoutIndex(w, h, m, x, z);
+                        float pooled = pool != null && cell < pool.Length && (inside || m > 0) ? pool[cell] : 0f;
+                        if (inside)
+                        {
+                            inCells++;
+                            inAlpha += a;
+                            if (pooled > 0.05f) inPool++;
+                            continue;
+                        }
+                        outCells++;
+                        outAlpha += a;
+                        if (pooled > 0.05f) outPool++;
+                        if (keep != null && m > 0 && cell < keep.Length) outKeep += keep[cell];
+                        if (a == 0) continue;
+                        var near = new IntVec3(Mathf.Clamp(x, 0, w - 1), 0, Mathf.Clamp(z, 0, h - 1));
+                        int d = Mathf.Abs(near.x - x) + Mathf.Abs(near.z - z);
+                        if (d < best)
+                        {
+                            best = d;
+                            spot = near;
+                        }
+                    }
+            }
+            Log.Message($"{HorizonLog.Prefix}{FogTag}report has={has} weight={(weight is float f ? N(f, "0.00") : "?")} inCells={inCells} outCells={outCells} "
+                + $"inAlpha={N(inCells > 0 ? (float)(inAlpha / inCells) : 0f, "0.0")} outAlpha={N(outCells > 0 ? (float)(outAlpha / outCells) : 0f, "0.0")} "
+                + $"inPool={inPool} outPool={outPool} outKeep={N(outCells > 0 ? (float)(outKeep / outCells) : 0f, "0.00")} margin={m} "
+                + $"cells={pool?.Length ?? -1} layout={Compat_QuietWonders.LayoutCount(w, h, m)} view={view.minX},{view.minZ},{view.maxX},{view.maxZ} "
+                + $"valid={valid.minX},{valid.minZ},{valid.maxX},{valid.maxZ} tex={fogW}x{fogH} spot={(spot.IsValid ? spot.x + "," + spot.z : "none")} | {Conditions(map)}");
         });
 
         [DebugAction("Endless Horizon", "QW wet floors: report (HP-04)", allowedGameStates = AllowedGameStates.PlayingOnMap)]

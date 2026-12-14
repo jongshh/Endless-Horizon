@@ -434,7 +434,7 @@ namespace EndlessHorizon
                     VertexCount += chunk.VertexCount;
                     HorizonThingsChunk things;
                     buildPhase = "things cell/stage";
-                    using (var work = HorizonThings.BeginBuild(Surface, rect, Rocks, Tint))
+                    using (var work = HorizonThings.BeginBuild(Surface, rect, Rocks, Tint, ThingParts(rect)))
                     {
                         while (work.Steps.MoveNext()) yield return false;
                         PrintedThings += work.Printed;
@@ -460,7 +460,7 @@ namespace EndlessHorizon
                     yield return false;
                     if (things != null)
                     {
-                        foreach (LayerSubMesh sm in things.subMeshes) VertexCount += sm.verts.Count;
+                        foreach (LayerSubMesh sm in things.AllMeshes) VertexCount += sm.verts.Count;
                     }
                     if (depth && Field.AnyWaterIn(rect))
                     {
@@ -503,6 +503,17 @@ namespace EndlessHorizon
             return PartsNear(stripsByBlock, rect);
         }
 
+        private IReadOnlyList<CellRect> ThingParts(CellRect block)
+        {
+            bool split = ExtensionRegistry.Taken(Vocabulary.TerrainThings);
+#if EH_DEV
+            split |= HorizonDebug.ThingParts;
+#endif
+            if (!split) return null;
+            stripsByBlock ??= StripsByBlock(Domain.StripRects(Section.Size));
+            return stripsByBlock.TryGetValue((block.minX, block.minZ), out List<CellRect> strips) ? strips : null;
+        }
+
         internal static Dictionary<(int x, int z), List<CellRect>> StripsByBlock(List<CellRect> strips)
         {
             int size = Section.Size;
@@ -531,8 +542,11 @@ namespace EndlessHorizon
 
         private string groundOwner;
         private string snowOwner;
-        private Type groundLayer, snowLayer;
-        private Predicate<CellRect> ownGround;
+        private string thingsOwner;
+        private Type groundLayer, snowLayer, thingsLayer;
+        private Predicate<CellRect> ownGround, theirThings;
+
+        private bool TheirThings(CellRect strip) => extensions.Covers(thingsOwner, thingsLayer, strip);
 
         private bool OwnGround(CellRect strip) => !extensions.Covers(groundOwner, groundLayer, strip);
 
@@ -855,7 +869,7 @@ namespace EndlessHorizon
                     }
                     yield return false;
                 }
-                using (var work = HorizonThings.BeginBuild(Surface, rect, Rocks, Tint))
+                using (var work = HorizonThings.BeginBuild(Surface, rect, Rocks, Tint, ThingParts(rect)))
                 {
                     refreshPhase = "refresh things cell/stage";
                     while (work.Steps.MoveNext()) yield return false;
@@ -1035,6 +1049,8 @@ namespace EndlessHorizon
             beforeRan.Clear();
             try
             {
+                if (Fog != null) Fog.BindGlobals(shiftZ);
+                else HorizonFog.UnbindGlobals(false);
                 RunStage(Vocabulary.Before, shown);
                 DrawCost.Lap(DrawCost.Before);
                 if (offScreen) DrawOffScreen(shown);
@@ -1189,6 +1205,8 @@ namespace EndlessHorizon
             groundLayer = ExtensionRegistry.LayerOf(Vocabulary.TerrainSurface);
             snowOwner = ExtensionRegistry.ReplacerOf(Vocabulary.TerrainSnow);
             snowLayer = ExtensionRegistry.LayerOf(Vocabulary.TerrainSnow);
+            thingsOwner = ExtensionRegistry.ReplacerOf(Vocabulary.TerrainThings);
+            thingsLayer = ExtensionRegistry.LayerOf(Vocabulary.TerrainThings);
             Predicate<CellRect> ground = groundOwner == null ? null : ownGround ??= OwnGround;
             int drawn = 0, calls = 0;
             LevelBlock[] level = LevelBlocksInView(DrawFrame.Level);
@@ -1258,7 +1276,11 @@ namespace EndlessHorizon
                 HorizonThingsChunk things = own ? block.Things : dynThings[i];
                 if (things != null)
                 {
-                    calls += things.Draw();
+                    Predicate<CellRect> theirs = thingsOwner == null || own ? null : theirThings ??= TheirThings;
+#if EH_DEV
+                    if (HorizonDebug.ThingPartsHideOdd && !own) theirs = DevOddStrip;
+#endif
+                    calls += theirs == null ? things.Draw() : things.Draw(theirs);
                 }
             }
             DrawCost.Lap(DrawCost.Things);

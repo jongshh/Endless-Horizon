@@ -6,7 +6,7 @@ namespace EndlessHorizon.Api
 {
     public static class HorizonInfo
     {
-        public static int Version => 3;
+        public static int Version => 4;
 
         public static bool Has(string id)
         {

@@ -8,6 +8,9 @@ maps whose levels lie in one map. Nothing of v1 changed. `HorizonInfo.Version` i
 **v3, from 1.0.1.** Adds `HorizonExtensions.ReplaceWithLayer`, `HorizonInfo.ThingsShown`, `HorizonView.PrintingCell` and
 the replacement ID `terrain.snow`. Nothing of v1 or v2 changed. `HorizonInfo.Version` is 3.
 
+**v4, from 1.0.1.1.** Adds the replacement IDs `terrain.things` and `isorim`, and EH's edge fog as shader globals, for mods
+that draw in 3D. No member was added. Nothing of v1, v2 or v3 changed. `HorizonInfo.Version` is 4.
+
 Endless Horizon (EH) draws the land past the map edge. That land is a picture: no cells, things or pawns exist there. The
 one thing EH keeps in a save is the roads a player drew outside with Horizon Painter (an experimental setting, from
 1.0.0.9), as one value of the map. This API lets your mod read that land as if it were part of the map, draw your own
@@ -65,7 +68,7 @@ Most calls take an `owner`: your packageId in lower case, for example `author.re
 - IDs you register start with `owner + "."`, for example `author.reefs.field`.
 - Refused (`false` or `null`): upper-case letters, spaces, the built-in names `waves`, `livingwaters`, `quietwonders`,
   `weatherreimagined`, `realisticrain`, `scatteredstones`, `smoothterrain` (the last two from 1.0.0.7), `asabovesobelow`
-  (from 1.0.0.8), `surveillanceshift`, `realisticwater` (the last two from 1.0.0.9), and the first
+  (from 1.0.0.8), `surveillanceshift`, `realisticwater` (the last two from 1.0.0.9), `isorim` (from 1.0.1.1), and the first
   word of any EH ID: `terrain`, `space`, `surface`, `weather`,
   `light`, `fog`, `water`, `river`.
 - Owners are not checked against your mod. Passing another mod's owner makes you act as that mod. Use your own.
@@ -263,7 +266,8 @@ HorizonExtensions.Replace(Owner, "livingwaters");   // you draw Living Waters' w
 EH stops drawing that presentation but keeps deciding the land and keeps serving its channels. The first mod to replace
 an ID gets it. The player sees the replacement in EH's settings and can undo it; `StateOf(id)` tells you which.
 
-For the ground and the snow, which EH draws strip by strip (`terrain.surface`, `terrain.snow`), v3 adds
+For the ground, the snow and (from v4) the printed plants and rocks, which EH draws strip by strip (`terrain.surface`,
+`terrain.snow`, `terrain.things`), v3 adds
 `ReplaceWithLayer`: only the strips where your layer of that type is made and visible right now are yours. Use it when you
 register more than one layer, or when the player can switch your look off while the game runs.
 
@@ -271,6 +275,41 @@ register more than one layer, or when the player can switch your look off while 
 HorizonExtensions.RegisterLayer(Owner, typeof(SectionLayer_MySnow), null, Wanted, false, false);
 HorizonExtensions.ReplaceWithLayer(Owner, "terrain.snow", typeof(SectionLayer_MySnow));
 ```
+
+### Fade your 3D things into EH's edge fog (v4)
+
+EH's edge fog depends only on where a point lies on the ground and on time, never on height or the camera. A thing you
+stand up outside should fade exactly as the ground under it. EH's fog sheet lies on the ground, so it cannot cover a
+model that stands in front of it: your shader fades its own pixels with the same values, which EH sets as globals.
+
+| Global | Type | Value |
+|---|---|---|
+| `_EHFogMask` | texture | R: the fog's opacity at rest, without clouds. G: the opacity forced at the ring's end. Two cells a pixel, bilinear, clamped. |
+| `_EHFogNoise` | texture | The cloud noise: 128 pixels square, tiling. |
+| `_EHFogMap` | vector | x, y: the map coordinates (x, z, in cells) of the mask's corner. z, w: 1 / the mask's width and height in cells. |
+| `_EHFogTime` | vector | x: seconds. y: 1 while the drifting clouds are on, else 0. z, w: the mask's width and height in pixels. |
+| `_EHFogColor` | vector | rgb: the fog's colour now. a: 1 while EH's edge fog is shown, else 0. |
+
+The fog over the ground point (x, z) of a pixel, as EH's own fog shader computes it:
+
+```
+uv     = ((x, z) - _EHFogMap.xy) * _EHFogMap.zw
+px     = uv * _EHFogTime.zw - 0.5
+N(p)   = _EHFogNoise.r at (p + 0.5) / 128
+t      = _EHFogTime.x
+cloud  = 0.5                                     while _EHFogTime.y is 0, else
+cloud  = 0.6 * N(px * 0.9 + (0.25 t, 0.12 t)) + 0.4 * N(px * 1.7 + (-0.10 t + 37, 0.16 t + 11))
+border = min(px.x, w - 1 - px.x, px.y, h - 1 - px.y)          (w, h = _EHFogTime.zw)
+cloud  = lerp(0.5, cloud, saturate((border - 1) / 6))
+m      = _EHFogMask at uv
+a      = saturate(m.r * (0.55 + 0.9 * cloud) + m.g) * _EHFogColor.a
+colour = lerp(your colour, _EHFogColor.rgb * (0.82 + 0.18 * cloud), a)
+```
+
+- EH sets them when it starts to draw a map, before `before`. With several maps in one frame a shader sees the last
+  map's values: copy them into your own material per map if you draw several.
+- During `DrawLevel` the corner already includes the shift: use world coordinates as they are.
+- Sample the textures only while `_EHFogColor.a` is 1. Read the globals, never set them.
 
 ### Several maps on one screen, or a non-rectangular map
 
@@ -299,7 +338,7 @@ Namespace `EndlessHorizon.Api`: five static classes, game and BCL types only.
 
 | Member | Meaning |
 |---|---|
-| `int Version { get; }` | `3` from 1.0.1, `2` from 1.0.0.8, `1` before. Never goes down. |
+| `int Version { get; }` | `4` from 1.0.1.1, `3` from 1.0.1, `2` from 1.0.0.8, `1` before. Never goes down. |
 | `bool Has(string id)` | The channel, scope, replacement ID or draw stage exists and has not failed. A replaced or restored presentation still counts. |
 | `bool IsActive(Map map)` | EH draws this map. |
 | `bool IsBuilt(Map map)` | A complete ring exists. |
@@ -376,7 +415,7 @@ Namespace `EndlessHorizon.Api`: five static classes, game and BCL types only.
 | `IDisposable Enter(Map map, string scope)` | Enter a scope; `null` if unavailable. `using` accepts `null`. |
 | `bool RegisterDraw(string owner, string stage, Action<Map, CellRect> draw)` | A callback in one draw stage. |
 | `bool Replace(string owner, string id)` | Take over a presentation. First owner wins. |
-| `bool ReplaceWithLayer(string owner, string id, Type sectionLayerType)` | v3. `Replace` for `terrain.surface` or `terrain.snow`, counting only the strips where your registered layer of that type is made and `Visible` now. Register the layer first. |
+| `bool ReplaceWithLayer(string owner, string id, Type sectionLayerType)` | v3. `Replace` for `terrain.surface`, `terrain.snow` or (v4) `terrain.things`, counting only the strips where your registered layer of that type is made and `Visible` now. Register the layer first. |
 | `string StateOf(string id)` | `absent`, `active`, `unrecognized`, `failed`, `replaced:<owner>` or `restored` (undone by the player). |
 
 `RegisterLayer`:
@@ -491,10 +530,12 @@ Only while that integration is on (`Has` is true). Values mean what that mod's i
 | `scatteredstones`, `smoothterrain` | The same, for the integrations added in 1.0.0.7. |
 | `asabovesobelow` | The same, for the integration added in 1.0.0.8. |
 | `surveillanceshift`, `realisticwater` | The same, for the integrations added in 1.0.0.9. |
+| `isorim` | The same, for the integration added in 1.0.1.1. |
 | `water.surface` | EH's outside water surface meshes. |
 | `water.depth` | EH's outside water depth pass. |
 | `terrain.surface` | EH's outside ground: its terrain meshes, the blend along the map edge and its water depth pass, on the strips where the replacing owner's registered layers are made (their `wanted` returned true). Elsewhere EH draws its own ground. From 1.0.0.7. |
 | `terrain.snow` | EH's outside snow, on the strips where the replacing owner's registered layers are made. Elsewhere EH draws its own snow. `surface.snow` keeps EH's values. From 1.0.1. |
+| `terrain.things` | What EH prints outside (plants, rocks and chunks shown again, the outside mountains' rock, road buildings), on the strips where the replacing owner's registered layers are made. The fog of war over them and the weather mask stay EH's. Elsewhere EH prints its own. `PlantAt`, `RockAt` and `surface.rock` keep EH's values. From 1.0.1.1. |
 
 ---
 

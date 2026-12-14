@@ -34,6 +34,7 @@ namespace EndlessHorizon
         private static Func<CellRect> qwViewRect;
         private static MethodInfo seenMethod, liftMethod;
         private static Func<IntVec3, Map, float> qwWetFrom;
+        private static MethodInfo drawFog, drawFrost, chunkWater;
 
         private const string Owner = "quietwonders";
 
@@ -86,11 +87,37 @@ namespace EndlessHorizon
             Swap(AccessTools.Method(typeof(Area), "get_Item", new[] { typeof(IntVec3) }), nameof(W_AreaItem));
             Swap(AccessTools.Method(typeof(GenGrid), nameof(GenGrid.Impassable), new[] { typeof(IntVec3), typeof(Map) }), nameof(W_Impassable));
             levelsDetail = DropView(bands);
+            chunksType = T("QWChunks`1");
+            seenVersionField = AccessTools.Field(bands, "SeenVersion");
+            if (seenVersionField != null && (seenVersionField.FieldType != typeof(int) || !seenVersionField.IsStatic)) seenVersionField = null;
+            bool chunked = chunksType != null;
+            if (chunked)
+            {
+                Swap(AccessTools.Method(typeof(CellIndices), nameof(CellIndices.CellToIndex), new[] { typeof(IntVec3) }), nameof(W_CellToIndexZone));
+                Swap(AccessTools.PropertyGetter(typeof(CellIndices), nameof(CellIndices.NumGridCells)), nameof(W_NumGridCells));
+            }
 
             MethodInfo ensure = AccessTools.Method(mesh, "Ensure", new[] { typeof(Map), typeof(CellRect), typeof(float) });
-            AddGroup("cloud shadows", new[] { M(sky, "DrawClouds", MapFirst(2)) }, null, new[] { M(sky, "DrawClouds", MapFirst(2)), ensure });
-            AddGroup("fog banks", new[] { M(sky, "DrawFog", MapFirst(2)) }, null,
-                new[] { M(sky, "DrawFog", MapFirst(2)), M(sky, "BuildFogBase", p => p.Length == 2 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(CellRect)), ensure });
+            if (chunked)
+            {
+                MethodInfo scanOpen = M(mesh, "ScanOpen", ChunkScan);
+                AddChunkGroup("cloud shadows", new[] { M(sky, "DrawClouds", MapFirst(2)) }, null, new[] { M(sky, "DrawClouds", MapFirst(2)), ensure, scanOpen }, scanOpen);
+                drawFog = M(sky, "DrawFog", MapFirst(2));
+                MethodInfo fogScan = M(sky, "FogScan", ChunkScan), fogRow = M(sky, "FogRow", p => p.Length == 5 && p[0].ParameterType == typeof(Map));
+                MethodInfo wrapU = M(mesh, "WrapU", p => p.Length == 2 && p[0].ParameterType == typeof(int)), wrapV = M(mesh, "WrapV", p => p.Length == 2 && p[0].ParameterType == typeof(int));
+                chunkWater = M(sky, "ChunkWater", p => p.Length == 4 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(int));
+                AddChunkGroup("fog banks", new[] { drawFog }, null, new[]
+                {
+                    drawFog, M(sky, "FitFogCells", MapFirst(1)), fogScan, chunkWater, M(sky, "FogKeep", MapCell), fogRow, ensure, wrapU, wrapV,
+                }, fogScan, FogPace);
+                CellGroup(FogCells(sky, fogScan, fogRow, ensure, wrapU, wrapV));
+            }
+            else
+            {
+                AddGroup("cloud shadows", new[] { M(sky, "DrawClouds", MapFirst(2)) }, null, new[] { M(sky, "DrawClouds", MapFirst(2)), ensure });
+                AddGroup("fog banks", new[] { M(sky, "DrawFog", MapFirst(2)) }, null,
+                    new[] { M(sky, "DrawFog", MapFirst(2)), M(sky, "BuildFogBase", p => p.Length == 2 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(CellRect)), ensure });
+            }
             MethodInfo open = M(classics, "Open", CellMap);
             AddGroup("rain splashes and rings", null, new[] { M(classics, "Rain", ViewFirst) }, new[] { M(classics, "Rain", ViewFirst), open });
             AddGroup("snowflakes", null, new[] { M(classics, "Snow", ViewFirst) }, new[] { M(classics, "Snow", ViewFirst), open });
@@ -107,17 +134,41 @@ namespace EndlessHorizon
             AddGroup("fireflies", null, new[] { M(classics, "Fireflies", ViewFirst) },
                 new[] { M(classics, "Fireflies", ViewFirst), M(classics, "GoodFireflyCell", MapCell), open, nearWater });
             AddGroup("dragonflies", null, new[] { M(pond, "Dragonflies", ViewFirst) }, new[] { M(pond, "Dragonflies", ViewFirst), M(pond, "Shore", CellMap) });
-            AddGroup("frogs", null, new[] { M(pond, "Frogs", ViewFirst) }, new[] { M(pond, "Frogs", ViewFirst), M(pond, "FindBanks", ViewFirst) });
-            AddGroup("leaping fish", null, new[] { M(pond, "Fish", ViewFirst) }, new[] { M(pond, "Fish", ViewFirst), M(pond, "FindWater", ViewFirst) });
-            AddGroup("ground frost", null, new[] { M(land, "DrawFrost", ViewFirst) }, new[]
+            if (chunked)
             {
-                M(land, "DrawFrost", ViewFirst), M(land, "ScanFrost", ViewFirst), M(land, "FilterFrost", MapFirst(3)),
-                M(land, "Shaded", p => p.Length == 3 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(IntVec3)),
-            });
+                MethodInfo scanBanks = M(pond, "ScanBanks", ChunkScan), scanWater = M(pond, "ScanWater", ChunkScan);
+                AddChunkGroup("frogs", null, new[] { M(pond, "Frogs", ViewFirst) }, new[] { M(pond, "Frogs", ViewFirst), M(pond, "PickBanks", ViewFirst), scanBanks }, scanBanks);
+                AddChunkGroup("leaping fish", null, new[] { M(pond, "Fish", ViewFirst) }, new[] { M(pond, "Fish", ViewFirst), M(pond, "PickWater", ViewFirst), scanWater }, scanWater);
+                drawFrost = M(land, "DrawFrost", ViewFirst);
+                MethodInfo scanFrost = M(land, "ScanFrostChunk", ChunkScan);
+                MethodInfo blocksPass = M(land, "FrostBlocksPass", p => p.Length == 3 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(CellRect));
+                AddChunkGroup("ground frost", null, new[] { drawFrost }, new[]
+                {
+                    drawFrost, blocksPass, M(land, "BuildFrostBlock", MapFirst(3)), M(land, "FrostColorStep", MapFirst(3)),
+                    M(land, "Shaded", p => p.Length == 3 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(IntVec3)),
+                    M(land, "ClearFrostDay", MapFirst(1)), scanFrost,
+                }, scanFrost);
+                CellGroup(FrostCells(land, blocksPass));
+            }
+            else
+            {
+                AddGroup("frogs", null, new[] { M(pond, "Frogs", ViewFirst) }, new[] { M(pond, "Frogs", ViewFirst), M(pond, "FindBanks", ViewFirst) });
+                AddGroup("leaping fish", null, new[] { M(pond, "Fish", ViewFirst) }, new[] { M(pond, "Fish", ViewFirst), M(pond, "FindWater", ViewFirst) });
+                AddGroup("ground frost", null, new[] { M(land, "DrawFrost", ViewFirst) }, new[]
+                {
+                    M(land, "DrawFrost", ViewFirst), M(land, "ScanFrost", ViewFirst), M(land, "FilterFrost", MapFirst(3)),
+                    M(land, "Shaded", p => p.Length == 3 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(IntVec3)),
+                });
+            }
             Type floors = T("QWFloors");
             MethodInfo buildWet = M(floors, "BuildWet", p => p.Length == 3 && p[0].ParameterType == typeof(Map)
                 && p[1].ParameterType == typeof(CellRect) && p[2].ParameterType == typeof(float));
-            AddGroup("wet floors", null, new[] { M(floors, "DrawWet", ViewFirst) }, new[] { M(floors, "DrawWet", ViewFirst), buildWet });
+            if (chunked)
+            {
+                MethodInfo scanWet = M(floors, "ScanWet", ChunkScan);
+                AddChunkGroup("wet floors", null, new[] { M(floors, "DrawWet", ViewFirst) }, new[] { M(floors, "DrawWet", ViewFirst), buildWet, scanWet }, scanWet);
+            }
+            else AddGroup("wet floors", null, new[] { M(floors, "DrawWet", ViewFirst) }, new[] { M(floors, "DrawWet", ViewFirst), buildWet });
             MethodInfo wetFrom = M(floors, "WetFrom", CellMap);
             if (wetFrom != null && wetFrom.ReturnType == typeof(float) && wetFrom.IsStatic)
             {
@@ -130,7 +181,9 @@ namespace EndlessHorizon
             AddGroup("dust devils", null, new[] { M(extra, "DustDevils", ViewFirst) }, new[] { M(extra, "DustDevils", ViewFirst), M(extra, "Outdoor", CellMap) });
             Type puddles = T("QWPuddles");
             MethodInfo rebuildPuddles = M(puddles, "Rebuild", p => p.Length == 2 && p[0].ParameterType == typeof(Map) && p[1].ParameterType == typeof(CellRect));
-            AddGroup("puddles", new[] { M(puddles, "Draw", MapFirst(1)) }, null, new[] { M(puddles, "Draw", MapFirst(1)), rebuildPuddles });
+            MethodInfo scanPuddles = chunked ? M(puddles, "ScanPuddles", ChunkScan) : null;
+            if (chunked) AddChunkGroup("puddles", new[] { M(puddles, "Draw", MapFirst(1)) }, null, new[] { M(puddles, "Draw", MapFirst(1)), rebuildPuddles, scanPuddles }, scanPuddles);
+            else AddGroup("puddles", new[] { M(puddles, "Draw", MapFirst(1)) }, null, new[] { M(puddles, "Draw", MapFirst(1)), rebuildPuddles });
             MethodInfo flushPlaces = M(places, "Flush", MapFirst(2)), wetMark = M(places, "WetMark", MapFirst(2));
             MethodInfo findShore = M(places, "FindShore", ViewFirst), findSeeps = M(places, "FindSeeps", ViewFirst);
             MethodInfo openToSea = M(places, "OpenToSea", p => p.Length == 3 && p[0].ParameterType == typeof(IntVec3) && p[2].ParameterType == typeof(Map));
@@ -167,27 +220,48 @@ namespace EndlessHorizon
             }
 
             var transpiled = new HashSet<MethodInfo>();
+            foreach (Group g in groups)
+                if (g.On) transpiled.UnionWith(g.Transpiled);
+            if (transpiled.Count == 0) return "no effect group recognised (" + groups[0].Reason + ")";
+
+            var transpiler = new HarmonyMethod(typeof(Compat_QuietWonders), nameof(Transpiler)) { priority = Priority.Last };
+            foreach (MethodInfo m in transpiled) harmony.Patch(m, transpiler: transpiler);
+            foreach (Group g in groups)
+            {
+                if (!g.On || !cellsFailed.TryGetValue(g.Name, out string failed)) continue;
+                g.On = false;
+                g.Reason = failed;
+            }
             var entered = new HashSet<MethodInfo>();
             var widened = new HashSet<MethodInfo>();
             foreach (Group g in groups)
             {
                 if (!g.On) continue;
-                transpiled.UnionWith(g.Transpiled);
                 entered.UnionWith(g.Entries);
                 widened.UnionWith(g.ViewEntries);
             }
-            if (transpiled.Count == 0) return "no effect group recognised (" + groups[0].Reason + ")";
-
-            var transpiler = new HarmonyMethod(typeof(Compat_QuietWonders), nameof(Transpiler)) { priority = Priority.Last };
-            foreach (MethodInfo m in transpiled) harmony.Patch(m, transpiler: transpiler);
             var exit = new HarmonyMethod(typeof(Compat_QuietWonders), nameof(ExitFinalizer));
-            foreach (MethodInfo m in entered) harmony.Patch(m, prefix: new HarmonyMethod(typeof(Compat_QuietWonders), nameof(EnterPrefix)), finalizer: exit);
-            foreach (MethodInfo m in widened)
+            foreach (MethodInfo m in entered)
             {
-                string enter = m == surf && qwIsOcean != null ? nameof(SurfPrefix) : m == caveDrips ? nameof(DripsPrefix) : nameof(EnterViewPrefix);
+                string enter = m == drawFog ? nameof(FogPrefix) : nameof(EnterPrefix);
                 harmony.Patch(m, prefix: new HarmonyMethod(typeof(Compat_QuietWonders), enter), finalizer: exit);
             }
-            foreach (MethodInfo m in new[] { M(pond, "FindBanks", ViewFirst), M(pond, "FindWater", ViewFirst), M(land, "ScanFrost", ViewFirst), buildWet, rebuildPuddles, findShore, findSeeps })
+            foreach (MethodInfo m in widened)
+            {
+                string enter = m == surf && qwIsOcean != null ? nameof(SurfPrefix) : m == caveDrips ? nameof(DripsPrefix)
+                    : m == drawFrost ? nameof(FrostPrefix) : nameof(EnterViewPrefix);
+                harmony.Patch(m, prefix: new HarmonyMethod(typeof(Compat_QuietWonders), enter), finalizer: exit);
+            }
+            if (chunkWater != null && groups.Any(g => g.On && g.Transpiled.Contains(chunkWater)))
+                harmony.Patch(chunkWater, prefix: new HarmonyMethod(typeof(Compat_QuietWonders), nameof(ChunkWaterPrefix)));
+            IEnumerable<MethodInfo> scans = chunked
+                ? new[]
+                {
+                    M(mesh, "ScanOpen", ChunkScan), M(pond, "ScanBanks", ChunkScan), M(pond, "ScanWater", ChunkScan), M(floors, "ScanWet", ChunkScan), scanPuddles, findShore, findSeeps,
+                    M(sky, "FogScan", ChunkScan), M(land, "ScanFrostChunk", ChunkScan),
+                }
+                : new[] { M(pond, "FindBanks", ViewFirst), M(pond, "FindWater", ViewFirst), M(land, "ScanFrost", ViewFirst), buildWet, rebuildPuddles, findShore, findSeeps };
+            foreach (MethodInfo m in scans)
             {
                 if (m == null || !transpiled.Contains(m)) continue;
                 bool shore = m == findShore && qwIsLand != null;
@@ -302,6 +376,19 @@ namespace EndlessHorizon
             g.Transpiled.AddRange(transpiled.Distinct());
         }
 
+        private static void AddChunkGroup(string name, MethodInfo[] entries, MethodInfo[] viewEntries, MethodInfo[] transpiled, MethodInfo scanner, ChunkPace pace = null)
+        {
+            AddGroup(name, entries, viewEntries, transpiled);
+            Group g = groups[groups.Count - 1];
+            if (g.Reason.Length == 0) g.Reason = ChunkSwaps(scanner, pace);
+        }
+
+        private static void CellGroup(string why)
+        {
+            Group g = groups[groups.Count - 1];
+            if (g.Reason.Length == 0) g.Reason = why;
+        }
+
         private static bool Sensitive(MethodBase callee)
         {
             Type t = callee.DeclaringType;
@@ -382,6 +469,7 @@ namespace EndlessHorizon
                     if (!swapped || !swaps.ContainsKey(callee)) return "asks the map: " + m.Name + " -> " + callee.DeclaringType.Name + "." + callee.Name;
                     continue;
                 }
+                if (swapped && swaps.ContainsKey(callee)) continue;
                 Type ct = callee.DeclaringType;
                 if (ct == null || ct.Assembly != qwAssembly || depth >= 3) continue;
                 Type outer = ct;
@@ -394,9 +482,11 @@ namespace EndlessHorizon
             return null;
         }
 
-        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original = null)
         {
-            foreach (CodeInstruction i in instructions)
+            var code = new List<CodeInstruction>(instructions);
+            EditOnPatch(code, original);
+            foreach (CodeInstruction i in code)
             {
                 if ((i.opcode == OpCodes.Call || i.opcode == OpCodes.Callvirt) && i.operand is MethodBase callee && swaps.TryGetValue(callee, out MethodInfo to))
                 {

@@ -299,6 +299,37 @@ namespace EndlessHorizon
 
     internal sealed partial class HorizonState
     {
+        internal static bool DevOddStrip(CellRect strip) => ((strip.minX * 7 + strip.minZ * 13 + strip.Width * 3 + strip.Height) & 1) == 1;
+
+        internal string ThingPartsReport()
+        {
+            int blocks = 0, split = 0, parts = 0, hiddenParts = 0, blockMeshes = 0, partMeshes = 0;
+            long blockVerts = 0, partVerts = 0, hiddenVerts = 0;
+            foreach (HorizonThingsChunk chunk in dynThings)
+            {
+                if (chunk == null) continue;
+                blocks++;
+                foreach (LayerSubMesh sm in chunk.subMeshes) { blockMeshes++; blockVerts += sm.verts.Count; }
+                if (chunk.Parts == null) continue;
+                split++;
+                foreach ((CellRect strip, List<LayerSubMesh> meshes) in chunk.Parts)
+                {
+                    parts++;
+                    bool hidden = DevOddStrip(strip);
+                    if (hidden) hiddenParts++;
+                    foreach (LayerSubMesh sm in meshes)
+                    {
+                        partMeshes++;
+                        partVerts += sm.verts.Count;
+                        if (hidden) hiddenVerts += sm.verts.Count;
+                    }
+                }
+            }
+            return $"blocks={blocks} split={split} parts={parts} hiddenParts={hiddenParts} blockMeshes={blockMeshes} blockVerts={blockVerts} "
+                + $"partMeshes={partMeshes} partVerts={partVerts} hiddenVerts={hiddenVerts} vertexCount={VertexCount} taken={ExtensionRegistry.Taken(Vocabulary.TerrainThings)} "
+                + $"split={HorizonDebug.ThingParts} hideOdd={HorizonDebug.ThingPartsHideOdd}";
+        }
+
         internal string BusyReason()
         {
             if (!Built) return "not built";
@@ -388,7 +419,7 @@ namespace EndlessHorizon
             foreach (HorizonThingsChunk chunk in dynThings)
             {
                 if (chunk == null) continue;
-                foreach (LayerSubMesh sm in chunk.subMeshes)
+                foreach (LayerSubMesh sm in chunk.AllMeshes)
                 {
                     if (!sm.finalized || sm.disabled) continue;
                     if (sm.material == MatBases.IndoorMask || sm.material == MatBases.RoofedOutdoorMask) weather.Add(FingerprintHash.Of(sm));

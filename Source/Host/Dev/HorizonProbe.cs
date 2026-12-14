@@ -178,6 +178,7 @@ namespace EndlessHorizon
         {
 #if EH_DEV
             HorizonFingerprint.OnFrame(map, s);
+            IsoRimProbe.OnFrame(map, s);
 #endif
             if (!EndlessHorizonMod.ProbeMode || step < 0)
             {
@@ -253,6 +254,37 @@ namespace EndlessHorizon
         private static void Rebuild()
         {
             HorizonRegistry.Invalidate(Find.CurrentMap);
+        }
+
+        [DebugAction("Endless Horizon", "Things parts: split by strip (toggle, rebuilds)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ToggleThingParts()
+        {
+            HorizonDebug.ThingParts = !HorizonDebug.ThingParts;
+            HorizonRegistry.Invalidate(Find.CurrentMap);
+            Log.Message(EndlessHorizonMod.LogPrefix + "EH_THINGPARTS split=" + HorizonDebug.ThingParts);
+        }
+
+        [DebugAction("Endless Horizon", "Things parts: hide every other strip (toggle)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ToggleThingPartsHide()
+        {
+            HorizonDebug.ThingPartsHideOdd = !HorizonDebug.ThingPartsHideOdd;
+            Log.Message(EndlessHorizonMod.LogPrefix + "EH_THINGPARTS hideOdd=" + HorizonDebug.ThingPartsHideOdd);
+        }
+
+        [DebugAction("Endless Horizon", "Things parts: report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ThingPartsReport()
+        {
+            Log.Message(EndlessHorizonMod.LogPrefix + "EH_THINGPARTS report " + HorizonRegistry.Get(Find.CurrentMap).ThingPartsReport());
+        }
+
+        [DebugAction("Endless Horizon", "Fog globals: report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void FogGlobalsReport()
+        {
+            Texture mask = Shader.GetGlobalTexture("_EHFogMask"), noise = Shader.GetGlobalTexture("_EHFogNoise");
+            Log.Message(EndlessHorizonMod.LogPrefix + "EH_FOGGLOBALS map=" + Shader.GetGlobalVector("_EHFogMap").ToString("F5")
+                + " time=" + Shader.GetGlobalVector("_EHFogTime").ToString("F2") + " color=" + Shader.GetGlobalVector("_EHFogColor").ToString("F3")
+                + " mask=" + (mask != null ? mask.width + "x" + mask.height : "none") + " noise=" + (noise != null ? noise.width + "x" + noise.height : "none")
+                + " expected " + HorizonRegistry.Get(Find.CurrentMap).Fog?.GlobalsCheck());
         }
 
         [DebugAction("Endless Horizon", "Rebuild ring (coast from seed replay)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
