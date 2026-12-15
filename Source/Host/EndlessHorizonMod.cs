@@ -8,7 +8,7 @@ namespace EndlessHorizon
 {
     internal class EndlessHorizonMod : Mod
     {
-        public const string Version = "1.0.1.1";
+        public const string Version = "1.0.1.2";
         public const string LogPrefix = HorizonLog.Prefix;
 
         public static HorizonSettings Settings
@@ -243,9 +243,17 @@ namespace EndlessHorizon
             Settings.Sanitize();
             base.WriteSettings();
             if (!HorizonRegistry.SettingsWritten()) return;
+            AnnounceSettings();
+        }
+
+        internal static void AnnounceSettings()
+        {
             if (Current.ProgramState != ProgramState.Playing) return;
             foreach (Map map in Find.Maps)
+            {
                 ExtensionMaps.Publish(map, Vocabulary.SettingsChanged, HorizonDomain.Of(map, Settings.ringWidth).Bounds);
+                if (HorizonRegistry.Peek(map) != null && HorizonActivity.TurnedAway?.Invoke(map) == true) HorizonRegistry.Invalidate(map);
+            }
         }
     }
 }

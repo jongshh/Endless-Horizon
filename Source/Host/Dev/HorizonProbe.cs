@@ -427,6 +427,59 @@ namespace EndlessHorizon
             Say(HorizonDebug.Things ? "plants/rocks outside ON" : "plants/rocks outside OFF");
         }
 
+        [DebugAction("Endless Horizon", "API: settings changed (rebuild, map filters asked again)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void SettingsChanged()
+        {
+            HorizonRegistry.InvalidateAll();
+            EndlessHorizonMod.AnnounceSettings();
+            Say("settings changed: rings rebuild, map filters asked again");
+        }
+
+        [DebugAction("Endless Horizon", "API: report every map (generator, layer, EH active)", allowedGameStates = AllowedGameStates.Playing)]
+        private static void ReportMaps()
+        {
+            foreach (Map map in Find.Maps)
+            {
+                PlanetLayerDef layer = map.TileInfo?.Layer?.Def;
+                Log.Message(HorizonProbe.Tag + "map id=" + map.uniqueID + " generator=" + (map.generatorDef?.defName ?? "null")
+                    + " parent=" + (map.Parent?.def?.defName ?? "null") + " layer=" + (layer?.defName ?? "null")
+                    + " space=" + (layer?.isSpace ?? false) + " size=" + map.Size.x + "x" + map.Size.z
+                    + " current=" + (map == Find.CurrentMap) + " turnedAway=" + (HorizonActivity.TurnedAway?.Invoke(map) ?? false)
+                    + " active=" + Api.HorizonInfo.IsActive(map) + " built=" + Api.HorizonInfo.IsBuilt(map)
+                    + " ring=" + Api.HorizonInfo.RingWidth(map));
+            }
+        }
+
+        [DebugAction("Endless Horizon", "API: time the map filter (1,000,000 asks)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void TimeMapFilter()
+        {
+            Map map = Find.CurrentMap;
+            Func<Map, bool> hook = HorizonActivity.TurnedAway;
+            if (hook == null) { Log.Message(HorizonProbe.Tag + "filter time: no filter registered"); return; }
+            const int n = 1000000;
+            double best = double.MaxValue, whole = double.MaxValue;
+            int hits = 0;
+            for (int round = 0; round < 5; round++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < n; i++) if (hook(map)) hits++;
+                best = Math.Min(best, watch.Elapsed.TotalMilliseconds * 1e6 / n);
+                watch.Restart();
+                for (int i = 0; i < n; i++) if (HorizonActivity.IsActive(map)) hits++;
+                whole = Math.Min(whole, watch.Elapsed.TotalMilliseconds * 1e6 / n);
+            }
+            Log.Message(HorizonProbe.Tag + "filter time: filterNs=" + best.ToString("F1") + " isActiveNs=" + whole.ToString("F1")
+                + " away=" + hook(map) + " asks=" + n + " hits=" + hits);
+        }
+
+        [DebugAction("Endless Horizon", "New game: pick a random starting site", allowedGameStates = AllowedGameStates.Entry)]
+        private static void RandomStartingSite()
+        {
+            if (Find.World == null) { Say("no world yet"); return; }
+            Find.WorldInterface.SelectedTile = RimWorld.Planet.TileFinder.RandomStartingTile();
+            Say("starting site " + Find.WorldInterface.SelectedTile);
+        }
+
         [DebugAction("Endless Horizon", "Toggle: seam blend at the map edge (rebuild)", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void ToggleSeam()
         {

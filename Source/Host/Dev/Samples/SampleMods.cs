@@ -30,6 +30,7 @@ namespace EndlessHorizonSamples
             if (wanted.Contains("A")) ReefsSample.Register();
             if (wanted.Contains("B")) DataTextureSample.Register();
             if (wanted.Contains("X")) BrokenSample.Register();
+            if (wanted.Contains("F")) MapFilterSample.Register();
             Log.Message(LogPrefix + "registered " + wanted.Trim());
         }
     }
@@ -292,6 +293,67 @@ namespace EndlessHorizonSamples
         {
             yield return false;
             throw new InvalidOperationException("sample step failure");
+        }
+    }
+
+    internal static class MapFilterSample
+    {
+        private const string Owner = "eh.sample.filter";
+        private static readonly HashSet<int> away = new HashSet<int>();
+        private static bool fail, registered, refused;
+        private static int asked, disposed, settings;
+
+        internal static void Register()
+        {
+            registered = HorizonExtensions.RegisterMapFilter(Owner, Shown);
+            refused = !HorizonExtensions.RegisterMapFilter("saveourship2", map => true) && !HorizonExtensions.RegisterMapFilter(Owner, null);
+            HorizonInfo.Observe(Owner, (map, id, area) =>
+            {
+                if (id == "disposed") disposed++;
+                else if (id == "settings") settings++;
+            });
+            Log.Message(SampleMods.LogPrefix + "map filter registered=" + registered + " refused=" + refused + " version=" + HorizonInfo.Version);
+        }
+
+        private static bool Shown(Map map)
+        {
+            asked++;
+            if (fail) throw new InvalidOperationException("sample map filter failure");
+            return !away.Contains(map.uniqueID);
+        }
+
+        [DebugAction("Endless Horizon", "Sample F: turn this map away", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void TurnAway()
+        {
+            away.Add(Find.CurrentMap.uniqueID);
+            Report("away");
+        }
+
+        [DebugAction("Endless Horizon", "Sample F: show this map again", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ShowAgain()
+        {
+            away.Remove(Find.CurrentMap.uniqueID);
+            Report("shown");
+        }
+
+        [DebugAction("Endless Horizon", "Sample F: throw from now on", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void Throw()
+        {
+            fail = true;
+            Report("throw");
+        }
+
+        [DebugAction("Endless Horizon", "Sample F: report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void ReportNow() => Report("report");
+
+        private static void Report(string what)
+        {
+            Map map = Find.CurrentMap;
+            IntVec3 outside = new IntVec3(-1, 0, map.Size.z / 2);
+            Verse.Log.Message(SampleMods.LogPrefix + "filter " + what + " map=" + map.uniqueID + " active=" + HorizonInfo.IsActive(map)
+                + " built=" + HorizonInfo.IsBuilt(map) + " ring=" + HorizonInfo.RingWidth(map) + " outside=" + HorizonSpace.IsOutside(map, outside)
+                + " terrainOutside=" + (HorizonWorld.TerrainAt(map, outside)?.defName ?? "null") + " asked=" + asked + " disposed=" + disposed
+                + " settings=" + settings + " registered=" + registered + " refused=" + refused + " version=" + HorizonInfo.Version);
         }
     }
 

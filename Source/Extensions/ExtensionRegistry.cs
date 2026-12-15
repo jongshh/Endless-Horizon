@@ -59,10 +59,18 @@ namespace EndlessHorizon
         internal override string Name => "draw " + Stage;
     }
 
+    internal sealed class MapFilterRegistration : Registration
+    {
+        internal Func<Map, bool> Shown;
+
+        internal override string Name => "map filter";
+    }
+
     internal static class ExtensionRegistry
     {
         internal static readonly List<LayerRegistration> Layers = new List<LayerRegistration>();
         internal static readonly List<StepRegistration> Steps = new List<StepRegistration>();
+        internal static readonly List<MapFilterRegistration> MapFilters = new List<MapFilterRegistration>();
         private static readonly List<DrawRegistration> draws = new List<DrawRegistration>();
         private static readonly Dictionary<string, List<DrawRegistration>> drawsByStage = new Dictionary<string, List<DrawRegistration>>();
         private static readonly Dictionary<string, ChannelRegistration> channels = new Dictionary<string, ChannelRegistration>(StringComparer.Ordinal);
@@ -145,6 +153,14 @@ namespace EndlessHorizon
             draws.Add(registration);
             if (!drawsByStage.TryGetValue(stage, out List<DrawRegistration> list)) drawsByStage[stage] = list = new List<DrawRegistration>();
             list.Add(registration);
+            return true;
+        }
+
+        internal static bool AddMapFilter(string owner, Func<Map, bool> shown)
+        {
+            if (shown == null || !CanRegister(owner)) return false;
+            MapFilters.Add(new MapFilterRegistration { Owner = owner, Shown = shown });
+            ExtensionFilters.Connect();
             return true;
         }
 
@@ -314,7 +330,7 @@ namespace EndlessHorizon
             Steps.Select(s => s.Owner).Concat(Layers.Select(l => l.Owner)).Distinct();
 
         internal static IEnumerable<Registration> All =>
-            Steps.Cast<Registration>().Concat(Layers).Concat(channels.Values).Concat(scopes.Values).Concat(draws);
+            Steps.Cast<Registration>().Concat(Layers).Concat(channels.Values).Concat(scopes.Values).Concat(draws).Concat(MapFilters);
 
         internal static string FailureOf(string owner) => failures.TryGetValue(owner, out string reason) ? reason : null;
 

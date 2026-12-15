@@ -55,6 +55,12 @@ namespace EndlessHorizon.Api
             catch (Exception ex) { ApiSupport.Failed(nameof(ReplaceWithLayer), ex); return false; }
         }
 
+        public static bool RegisterMapFilter(string owner, Func<Map, bool> shown)
+        {
+            try { return ExtensionRegistry.AddMapFilter(owner, shown); }
+            catch (Exception ex) { ApiSupport.Failed(nameof(RegisterMapFilter), ex); return false; }
+        }
+
         public static string StateOf(string id)
         {
             try { return ExtensionRegistry.StateOf(id); }

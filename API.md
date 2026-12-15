@@ -11,6 +11,9 @@ the replacement ID `terrain.snow`. Nothing of v1 or v2 changed. `HorizonInfo.Ver
 **v4, from 1.0.1.1.** Adds the replacement IDs `terrain.things` and `isorim`, and EH's edge fog as shader globals, for mods
 that draw in 3D. No member was added. Nothing of v1, v2 or v3 changed. `HorizonInfo.Version` is 4.
 
+**v5, from 1.0.1.2.** Adds `HorizonExtensions.RegisterMapFilter`, to keep EH off maps that are not land, and the
+replacement ID `saveourship2`. Nothing of v1 to v4 changed. `HorizonInfo.Version` is 5.
+
 Endless Horizon (EH) draws the land past the map edge. That land is a picture: no cells, things or pawns exist there. The
 one thing EH keeps in a save is the roads a player drew outside with Horizon Painter (an experimental setting, from
 1.0.0.9), as one value of the map. This API lets your mod read that land as if it were part of the map, draw your own
@@ -68,7 +71,8 @@ Most calls take an `owner`: your packageId in lower case, for example `author.re
 - IDs you register start with `owner + "."`, for example `author.reefs.field`.
 - Refused (`false` or `null`): upper-case letters, spaces, the built-in names `waves`, `livingwaters`, `quietwonders`,
   `weatherreimagined`, `realisticrain`, `scatteredstones`, `smoothterrain` (the last two from 1.0.0.7), `asabovesobelow`
-  (from 1.0.0.8), `surveillanceshift`, `realisticwater` (the last two from 1.0.0.9), `isorim` (from 1.0.1.1), and the first
+  (from 1.0.0.8), `surveillanceshift`, `realisticwater` (the last two from 1.0.0.9), `isorim` (from 1.0.1.1),
+  `saveourship2` (from 1.0.1.2), and the first
   word of any EH ID: `terrain`, `space`, `surface`, `weather`,
   `light`, `fog`, `water`, `river`.
 - Owners are not checked against your mod. Passing another mod's owner makes you act as that mod. Use your own.
@@ -82,7 +86,7 @@ Registration closes when the first ring of any map starts to build, for the rest
 
 ### Checking what is there
 
-- `HorizonInfo.Version` is `3` from 1.0.1 (`2` from 1.0.0.8, `1` before). It never goes down. A member added later is
+- `HorizonInfo.Version` is `5` from 1.0.1.2 (`4` from 1.0.1.1, `3` from 1.0.1, `2` from 1.0.0.8, `1` before). It never goes down. A member added later is
   there when `Version` is at least the version that added it.
 - `HorizonInfo.Has(id)` tells whether a channel, scope, replacement ID or draw stage is available right now.
 - Check these, not EH's release number.
@@ -311,6 +315,17 @@ colour = lerp(your colour, _EHFogColor.rgb * (0.82 + 0.18 * cloud), a)
 - During `DrawLevel` the corner already includes the shift: use world coordinates as they are.
 - Sample the textures only while `_EHFogColor.a` is 1. Read the globals, never set them.
 
+### Keep EH off maps that are not land (v5)
+
+```csharp
+HorizonExtensions.RegisterMapFilter(Owner, map => map.generatorDef?.defName != "MySpaceMap");
+```
+
+EH draws a map only while every filter says true. A map turned away is left alone as an orbit or pocket map is: no ring,
+`IsActive` false, the map's own clippers. EH asks once per map before its first ring and again after its settings change;
+when the answer turns to false, the ring is freed. Decide from the map alone and cheaply. A filter that throws is
+switched off and turns no map away.
+
 ### Several maps on one screen, or a non-rectangular map
 
 ```csharp
@@ -417,6 +432,7 @@ Namespace `EndlessHorizon.Api`: five static classes, game and BCL types only.
 | `bool Replace(string owner, string id)` | Take over a presentation. First owner wins. |
 | `bool ReplaceWithLayer(string owner, string id, Type sectionLayerType)` | v3. `Replace` for `terrain.surface`, `terrain.snow` or (v4) `terrain.things`, counting only the strips where your registered layer of that type is made and `Visible` now. Register the layer first. |
 | `string StateOf(string id)` | `absent`, `active`, `unrecognized`, `failed`, `replaced:<owner>` or `restored` (undone by the player). |
+| `bool RegisterMapFilter(string owner, Func<Map, bool> shown)` | v5. EH draws a map only while every registered filter returns true for it. A map turned away gets no ring, as an orbit map. Asked once per map, again after a settings change. |
 
 `RegisterLayer`:
 
@@ -531,6 +547,7 @@ Only while that integration is on (`Has` is true). Values mean what that mod's i
 | `asabovesobelow` | The same, for the integration added in 1.0.0.8. |
 | `surveillanceshift`, `realisticwater` | The same, for the integrations added in 1.0.0.9. |
 | `isorim` | The same, for the integration added in 1.0.1.1. |
+| `saveourship2` | The same, for the integration added in 1.0.1.2. |
 | `water.surface` | EH's outside water surface meshes. |
 | `water.depth` | EH's outside water depth pass. |
 | `terrain.surface` | EH's outside ground: its terrain meshes, the blend along the map edge and its water depth pass, on the strips where the replacing owner's registered layers are made (their `wanted` returned true). Elsewhere EH draws its own ground. From 1.0.0.7. |

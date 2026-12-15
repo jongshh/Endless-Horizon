@@ -57,6 +57,7 @@ namespace EndlessHorizon
             Add("Realistic Water", "realisticwater", null, "RealisticRivers.MapComponent_Rivers", Compat_RealisticWater.Enable, () => Compat_RealisticWater.Detail);
             Add("IsoRim Waylith", "isorim", null, "IsoRim.Api", () => (FromDll(IsoRimCompat, "Enable") ?? IsoRimDllMissing)(),
                 () => FromDll(IsoRimCompat, "get_Detail")?.Invoke() ?? "");
+            Add("Save Our Ship 2", "saveourship2", "kentington.saveourship2", null, Compat_SaveOurShip2.Enable, () => Compat_SaveOurShip2.Detail);
         }
 
         private const string IsoRimCompat = "EndlessHorizon.Compat_IsoRim";

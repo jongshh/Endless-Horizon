@@ -58,6 +58,7 @@ namespace EndlessHorizon
         public static void InvalidateAll()
         {
             generation++;
+            ExtensionFilters.AskAgain();
             builtFrom = HorizonSettings.Current?.BuildKey();
         }
 
