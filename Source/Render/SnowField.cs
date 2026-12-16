@@ -39,9 +39,6 @@ namespace EndlessHorizon
 
         internal static SnowField TryMake(HorizonDomain domain)
         {
-#if EH_DEV
-            if (HorizonDebug.SnowCpu) return null;
-#endif
             Shader shader = HorizonAssets.SnowShader;
             return shader == null ? null : new SnowField(domain, shader);
         }

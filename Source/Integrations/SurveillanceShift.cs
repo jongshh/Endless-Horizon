@@ -129,48 +129,6 @@ namespace EndlessHorizon
 
         private static readonly ConditionalWeakTable<Map, MapState> maps = new ConditionalWeakTable<Map, MapState>();
 
-#if EH_DEV
-        internal static int PlanesDrawn, CoverDrawn, QuadsCut, PlanDrawn;
-        internal static bool IsAside(Map map) => map != null && maps.TryGetValue(map, out MapState s) && s.Aside;
-
-        internal static string CoverSummary(Map map)
-        {
-            if (map == null || !maps.TryGetValue(map, out MapState s)) return "covered=False grid=none";
-            int cones = 0, over = 0, maxRadius = 0;
-            foreach (Sight v in s.Sights)
-            {
-                if (v.Cone) cones++;
-                if (v.OverRock) over++;
-                maxRadius = Math.Max(maxRadius, v.Radius);
-            }
-            string head = $"covered={s.Covered} stacked={s.Stacked} sights={s.Sights.Length} cones={cones} overRock={over} maxRadius={maxRadius} recalculated={s.Recalculated} "
-                + $"viewShift={s.ViewShift} quadsCut={QuadsCut} quadBinding={quadMesh != null}";
-            Cover c = s.Cover;
-            if (c == null) return head + " grid=none";
-            int seen = 0;
-            for (int i = 0; i < c.Seen.Length; i++) if (c.Seen[i] == 1) seen++;
-            string look = createGrade == null ? "hardcore(no binding)" : usesGrade() ? "grade" : "hardcore";
-            return head + $" grid={c.W}x{c.H} levels={c.PerLevel.Count} hole={c.Hole} boxes={c.Boxes.Count} now={c.Now.Count} seen={seen} seeded={c.Seeded} merged={MergedView(s) != null} "
-                + $"allVisible={c.AllVisible} updates={c.Updates} uploads={c.Uploads} rays={c.Rays} blurred={c.Blurred} lastMs={c.LastMs:F2} lookMs={c.LookMs:F2} "
-                + $"uploadMs={c.UploadMs:F2} look={look} undiscovered={usesUndiscovered?.Invoke() ?? false} coverBroken={coverBroken} way={Use} "
-                + $"fadeBinding={fadeIn != null} fading={c.PerLevel.TryGetValue(s.ViewShift, out Level l) && !l.Fading.Empty} steps={c.Steps} stepMs={c.StepMs:F3} fadeMaxMs={c.FadeMaxMs:F3}";
-        }
-
-        internal static void LookAgain(Map map)
-        {
-            if (map != null && maps.TryGetValue(map, out MapState s) && s.Cover != null) s.Cover.Looked = -1;
-        }
-
-        internal static bool WholeBandQuad;
-
-        internal static void ForgetBandQuads(Map map)
-        {
-            if (map == null || !maps.TryGetValue(map, out MapState s)) return;
-            foreach (Mesh m in s.BandQuads.Values) if (m != null) UnityEngine.Object.Destroy(m);
-            s.BandQuads.Clear();
-        }
-#endif
-
         internal static string Enable(Harmony harmony)
         {
             on = false;
@@ -387,9 +345,6 @@ namespace EndlessHorizon
                     s.BandQuads[band.minZ] = cut = BandQuad(quadX(__instance), quadZ(__instance), quadAltitude(__instance), band);
                 __state = whole;
                 quadMesh(__instance) = cut;
-#if EH_DEV
-                QuadsCut++;
-#endif
             }
             catch (Exception ex)
             {
@@ -407,9 +362,6 @@ namespace EndlessHorizon
         {
             float z0 = band.minZ, z1 = band.maxZ + 1, c0 = z0 + 0.5f, c1 = z1 - 0.5f;
             float[] rows = { z0, c0, c1, z1 }, at = { c0, c0, c1, c1 };
-#if EH_DEV
-            if (WholeBandQuad) at = rows;
-#endif
             var verts = new Vector3[8];
             var uvs = new Vector2[8];
             for (int r = 0; r < 4; r++)
@@ -464,9 +416,6 @@ namespace EndlessHorizon
                 {
                     CellRect edge = Edge(map, s);
                     if (edge.Area > 0) IntegrationClippers.Draw(map, edge, 0);
-#if EH_DEV
-                    PlanesDrawn++;
-#endif
                 }
             }
             catch (Exception ex)
@@ -1064,9 +1013,6 @@ namespace EndlessHorizon
                     {
                         Graphics.DrawMesh(c.Mesh, new Vector3(shift.x, altitude + 0.002f, shift.z), Quaternion.identity, l.UndiscoveredMaterial, layer);
                         IntegrationClippers.Draw(map, c.Bounds.MovedBy(shift.ToIntVec2), 0, PlanesOf(map, s));
-#if EH_DEV
-                        PlanDrawn++;
-#endif
                         return;
                     }
                     Material fog;
@@ -1081,9 +1027,6 @@ namespace EndlessHorizon
                         Graphics.DrawMesh(c.Mesh, new Vector3(shift.x, altitude + 0.002f, shift.z), Quaternion.identity, l.UndiscoveredMaterial, layer);
                     IntegrationClippers.Draw(map, c.Bounds.MovedBy(shift.ToIntVec2), 0, PlanesOf(map, s));
                 }
-#if EH_DEV
-                CoverDrawn++;
-#endif
             }
             catch (Exception ex)
             {

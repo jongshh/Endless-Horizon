@@ -18,16 +18,7 @@ namespace EndlessHorizon
 
         public SectionLayer_IsoRimOutside(Section section) : base(section)
         {
-#if EH_DEV
-            IsoRimDev.Layers.Add(new System.WeakReference<SectionLayer_IsoRimOutside>(this));
-#endif
         }
-
-#if EH_DEV
-        internal bool DevStrip => !MapsOwn;
-        internal Map DevMap => Map;
-        internal IsoRimModels.Strip DevModels => models;
-#endif
 
         public override bool Visible => !MapsOwn && Compat_IsoRim.Shown;
 
@@ -54,17 +45,8 @@ namespace EndlessHorizon
             }
             Map map = Map;
             CellRect rect = section.CellRect;
-#if EH_DEV
-            IsoRimDev.BuildStart();
-#endif
             int quads = Compat_IsoRim.BuiltWaterStyle() ? IsoRimWater.Build(this, map, rect) : -1;
-#if EH_DEV
-            IsoRimDev.BuildWater(quads);
-#endif
             if (IsoRimLook.Ready && HorizonInfo.ThingsShown(map)) BuildThings(map, rect);
-#if EH_DEV
-            IsoRimDev.BuildEnd(rect);
-#endif
             subMeshes.RemoveAll(sm => sm.verts.Count == 0 || sm.tris.Count == 0);
             if (subMeshes.Count > 0) FinalizeMesh(MeshParts.All);
         }
@@ -143,9 +125,6 @@ namespace EndlessHorizon
         {
             if (!Visible) return;
             if (subMeshes.Count == 0 && models == null) return;
-#if EH_DEV
-            IsoRimDev.Begin();
-#endif
             float wall = Compat_IsoRim.WallHeight;
             Vector3 shift = HorizonView.DrawingShift.ToVector3();
             CellRect r = section.CellRect;
@@ -155,10 +134,6 @@ namespace EndlessHorizon
             var max = new Vector3(r.maxX + 1 + reach, top, r.maxZ + 1 + reach) + shift;
             if (!Compat_IsoRim.OnScreen(new Bounds((min + max) * 0.5f, max - min)))
             {
-#if EH_DEV
-                IsoRimDev.Culled++;
-                IsoRimDev.End();
-#endif
                 return;
             }
             Matrix4x4 rock = Matrix4x4.TRS(shift, Quaternion.identity, new Vector3(1f, wall / Compat_IsoRim.Squash, 1f));
@@ -173,21 +148,11 @@ namespace EndlessHorizon
                     {
                         if (!Compat_IsoRim.WaterStyle) continue;
                         IsoRimWater.Prepare(Map);
-#if EH_DEV
-                        IsoRimDev.WaterDraws++;
-#endif
                     }
                     Graphics.DrawMesh(sm.mesh, water || IsoRimLook.IsCard(sm.material) ? flat : rock, sm.material, 0);
-#if EH_DEV
-                    IsoRimDev.MeshDraws++;
-#endif
                 }
             }
             if (models != null) IsoRimModels.Queue(models, shift);
-#if EH_DEV
-            IsoRimDev.Drawn++;
-            IsoRimDev.End();
-#endif
         }
     }
 }

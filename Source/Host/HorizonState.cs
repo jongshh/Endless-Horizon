@@ -120,9 +120,6 @@ namespace EndlessHorizon
 
         internal string SnowPath => !EndlessHorizonMod.Settings.snow ? "off"
             : snowField != null ? $"gpu({snowField.Uploads}uploads,{snowField.UploadMs:0.0}ms)"
-#if EH_DEV
-            : HorizonDebug.SnowCpu ? "cpu(dev-toggle)"
-#endif
             : HorizonAssets.SnowState == "gpu" ? "cpu(failed)" : HorizonAssets.SnowState.Replace(' ', '_');
         private readonly Queue<int> refreshQueue = new Queue<int>();
         private readonly Queue<int> snowQueue = new Queue<int>();
@@ -506,9 +503,6 @@ namespace EndlessHorizon
         private IReadOnlyList<CellRect> ThingParts(CellRect block)
         {
             bool split = ExtensionRegistry.Taken(Vocabulary.TerrainThings);
-#if EH_DEV
-            split |= HorizonDebug.ThingParts;
-#endif
             if (!split) return null;
             stripsByBlock ??= StripsByBlock(Domain.StripRects(Section.Size));
             return stripsByBlock.TryGetValue((block.minX, block.minZ), out List<CellRect> strips) ? strips : null;
@@ -1277,9 +1271,6 @@ namespace EndlessHorizon
                 if (things != null)
                 {
                     Predicate<CellRect> theirs = thingsOwner == null || own ? null : theirThings ??= TheirThings;
-#if EH_DEV
-                    if (HorizonDebug.ThingPartsHideOdd && !own) theirs = DevOddStrip;
-#endif
                     calls += theirs == null ? things.Draw() : things.Draw(theirs);
                 }
             }

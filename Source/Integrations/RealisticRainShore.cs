@@ -780,67 +780,6 @@ namespace EndlessHorizon
             internal int ShoreStitched;
         }
 
-#if EH_DEV
-        internal static string ShoreReport(Map map)
-        {
-            RainGrid g = map == null ? null : grids.Current(map);
-            if (g == null || !maps.TryGetValue(map, out RainMap st) || st.SnowGrid != g) return "shore=no grid shown";
-            int waterLike = 0, landLike = 0, took = 0;
-            if (g.ShoreWaterRef != null)
-                foreach (int r in g.ShoreWaterRef)
-                {
-                    Color32 px = st.SnowPx[r >> RefShift][r & RefMask];
-                    if (px.a >= 128) waterLike++;
-                    else landLike++;
-                    if (px.r > 0) took++;
-                }
-            Color32[] ne = st.SnowPx[RealisticRainRules.NorthEast];
-            var open = new Seam();
-            var shut = new Seam();
-            for (int j = 0; j < g.EdgeTexel.Length && open.Pairs < 400; j++)
-            {
-                Color32 rr = ne[g.EdgeTexel[j]];
-                if (rr.a < 128) continue;
-                int x = g.EdgeMap[j] % g.W, z = g.EdgeMap[j] / g.W;
-                foreach ((int dx, int dz) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
-                {
-                    int ox = x + dx, oz = z + dz;
-                    if (ox < -g.West || ox >= g.East || oz < -g.South || oz >= g.North) continue;
-                    int cell = g.Index(ox, oz);
-                    byte kind = g.SnowKind[cell];
-                    if (g.Kind[cell] == RainGrid.Inside || kind == RainGrid.SnowClosed) continue;
-                    int q = RealisticRainRules.QuadrantOf(ox, oz);
-                    RealisticRainRules.TextureSize(q, g.West, g.South, g.East, g.North, out int tw, out int _);
-                    Color32 eh = st.SnowPx[q][RealisticRainRules.TexelOf(ox, oz, tw)];
-                    (RainGrid.Open(kind) ? open : shut).Add(rr, eh, $"({x},{z})a{rr.a}r{rr.r}{HorizonWorld.TerrainAt(map, new IntVec3(x, 0, z))?.defName}"
-                        + $"->({ox},{oz})a{eh.a}r{eh.r}{HorizonWorld.TerrainAt(map, new IntVec3(ox, 0, oz))?.defName}");
-                    break;
-                }
-            }
-            return $"waterTexels={waterLike + landLike} waterLike={waterLike} landLike(ice)={landLike} waterTookSnow={took} closedTexels={g.ShoreClosedRef?.Length ?? 0}"
-                + $" seamWater={open} seamClosed={shut}";
-        }
-
-        private sealed class Seam
-        {
-            internal int Pairs;
-            private double diff, rrSum, ehSum;
-            private readonly List<string> sample = new List<string>();
-
-            internal void Add(Color32 rr, Color32 eh, string text)
-            {
-                Pairs++;
-                diff += Math.Abs(rr.a - eh.a);
-                rrSum += rr.a;
-                ehSum += eh.a;
-                if (sample.Count < 24) sample.Add(text + "d" + Math.Abs(rr.a - eh.a));
-            }
-
-            public override string ToString() => Pairs == 0 ? "none"
-                : $"{Pairs} meanAlphaRR={rrSum / Pairs:0} meanAlphaOutside={ehSum / Pairs:0} meanDiff={diff / Pairs:0.0} [{string.Join(" ", sample)}]";
-        }
-#endif
-
         private static string ShoreSummary(Map map, RainGrid g, RainMap st)
         {
             bool on = g != null && st != null && ShoreOn(map, st, g);

@@ -258,28 +258,5 @@ namespace EndlessHorizon
                 + $" feetMs={N(st?.FeetMs ?? 0)} feetLongestFrameMs={N(st?.FeetFrameMs ?? 0)} feetUploads={st?.FeetUploads ?? 0} feetUploadMs={N(st?.FeetUploadMs ?? 0)}";
         }
 
-#if EH_DEV
-        internal static void StampFeetNow(Map map)
-        {
-            if (map != null && maps.TryGetValue(map, out RainMap st))
-            {
-                st.FeetDue = 0f;
-                st.FeetCheck = 0;
-            }
-        }
-
-        internal static string FeetTexels(Map map)
-        {
-            if (map == null || !maps.TryGetValue(map, out RainMap st) || st.FeetPx == null) return "feetTexels=none";
-            int feet = 0, crowns = 0, tallest = 0;
-            foreach (Color32 c in st.FeetPx)
-            {
-                if (c.r > 0) feet++;
-                if (c.a > 0) crowns++;
-                tallest = Math.Max(tallest, c.b & 0xF);
-            }
-            return $"feetTexels={feet} crownTexels={crowns} tallest={tallest * 0.4f:0.0}";
-        }
-#endif
     }
 }

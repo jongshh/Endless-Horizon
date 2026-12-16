@@ -414,9 +414,6 @@ namespace EndlessHorizon
             var watch = Stopwatch.StartNew();
             int strips = 0;
             double longest = 0, collectMs = 0;
-#if EH_DEV
-            var pieceMs = new List<double>();
-#endif
             foreach (Strip s in Strips(o))
             {
                 if (!AnyMoving(o, s)) continue;
@@ -428,9 +425,6 @@ namespace EndlessHorizon
                 strips++;
                 double ms = (watch.ElapsedTicks - start) * 1000.0 / Stopwatch.Frequency;
                 longest = Math.Max(longest, ms);
-#if EH_DEV
-                pieceMs.Add(ms);
-#endif
                 yield return false;
             }
             o.Rocks = found;
@@ -438,10 +432,6 @@ namespace EndlessHorizon
             int[] counts = Counts(found);
             Detail = $"on: {counts[0]} rocks, {counts[1]} bank corners, {counts[2]} crests, {counts[3]} steps outside ({strips} pieces, longest {longest:F1} ms); "
                 + $"{Builds} builds, {Kept} kept";
-#if EH_DEV
-            Log.Message(IntegrationLog.Prefix + $"EH_LWROCKS map={map.uniqueID} pieces={strips} rocks={counts[0]} corners={counts[1]} crests={counts[2]} steps={counts[3]} "
-                + $"longestMs={longest:F2} totalMs={watch.Elapsed.TotalMilliseconds:F2} collectMs={collectMs:F2} pieces=[{string.Join(",", pieceMs.ConvertAll(t => t.ToString("F2")))}]");
-#endif
         }
 
         private static bool RocksShown()

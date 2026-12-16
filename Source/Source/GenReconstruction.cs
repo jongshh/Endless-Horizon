@@ -62,18 +62,11 @@ namespace EndlessHorizon
             while (!r.ready)
             {
                 bool more;
-#if EH_DEV
-                ulong before=GenerationReference.Enabled?GenerationReference.MapFingerprint(map):0;
-#endif
                 var clock=Stopwatch.StartNew();
                 Rand.PushState();
                 try
                 {
                     more=r.work.MoveNext();
-#if EH_DEV
-                    if (GenerationReference.Enabled && before!=GenerationReference.MapFingerprint(map))
-                        throw new InvalidOperationException("Generation replay changed the live map fingerprint (terrain/biome/roof/fog/Things).");
-#endif
                 }
                 catch (Exception ex)
                 {
@@ -334,9 +327,6 @@ namespace EndlessHorizon
             TopMismatches=string.Join(", ",misses.OrderByDescending(kv=>kv.Value).Take(3).Select(kv=>kv.Key+" "+kv.Value));
             Report=$"rock/open {RockMatch:P1} ({rockTotal} cells), terrain {TerrainMatch:P1}, outside evaluator {EvaluatorMatch:P1} ({terrainTotal} cells, water included), "+
                 $"usable {Usable}; rejected=[{string.Join(", ",Metrics.Rejections())}]; currentMapExact={Metrics.Exact}; seed={Context.Seed} ({Context.SeedSource}); initDraws={Context.InitDraws} ({Context.InitDrawsSource}); size={w}x{h}; applied=[{string.Join(",",Context.Applied)}];{Stacked()} gl=[{string.Join(",",Context.Geological)}]; unsupported=[{string.Join(",",Context.Unsupported.Distinct())}]; riverGate={Mutators?.RiverGate??"none"};{(Mutators?.StreamSearch!=null?" postTerrainSearch=["+Mutators.StreamSearch+"];":"")} top misses [{TopMismatches}]; {Metrics.Summary()}";
-#if EH_DEV
-            Report+="; "+GenerationReference.Compare(map,Snapshot)+"; steps=["+Context.StepTrace()+"]";
-#endif
         }
 
         private string Stacked()

@@ -43,9 +43,6 @@ namespace EndlessHorizon
         private static void AddWeatherMask(HorizonSurface surface, CellRect rect, SectionLayer layer)
         {
             bool edgeFog = HorizonSettings.Current?.fog ?? true;
-#if EH_DEV
-            if (HorizonDebug.WeatherMaskUnderFog) edgeFog = false;
-#endif
             FogMask fog = null;
             LayerSubMesh indoor = null, outdoor = null;
             foreach (IntVec3 c in rect)

@@ -78,9 +78,6 @@ namespace EndlessHorizon
         {
             Detail = detail;
             HorizonInfo.Report(Owner, "sea life outside", detail);
-#if EH_DEV
-            Log.Message(IntegrationLog.Prefix + "EH_SEALIFE " + detail);
-#endif
         }
 
         private static string Bind(Harmony harmony)

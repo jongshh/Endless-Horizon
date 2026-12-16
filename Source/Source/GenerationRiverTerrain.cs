@@ -278,10 +278,6 @@ namespace EndlessHorizon
             }
             FlowSamples samples = Flow();
             int compared = 0, differ = 0;
-#if EH_DEV
-            var where = new System.Text.StringBuilder();
-            int minX = int.MaxValue, maxX = int.MinValue, minZ = int.MaxValue, maxZ = int.MinValue;
-#endif
             for (int x = 0; x < Width; x++)
                 for (int z = EdgeBottom; z < EdgeTop; z++)
                 {
@@ -292,16 +288,9 @@ namespace EndlessHorizon
                     if (!Same(mine.x, flowMap[n]) || !Same(mine.y, flowMap[n + 1]))
                     {
                         differ++;
-#if EH_DEV
-                        minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minZ = Math.Min(minZ, z); maxZ = Math.Max(maxZ, z);
-                        if (differ <= 6) where.Append($" ({x},{z}) mine=({mine.x:0.###},{mine.y:0.###}) saved=({flowMap[n]:0.###},{flowMap[n + 1]:0.###})");
-#endif
                     }
                 }
             detail = $"flow {compared - differ}/{compared} river cells match the saved flow map";
-#if EH_DEV
-            if (differ > compared * FlowGateTolerance) detail += $" [dev: differ x {minX}..{maxX} z {minZ}..{maxZ};{where}]";
-#endif
             if (compared == 0) return Nodes.Count == 0;
             return differ <= compared * FlowGateTolerance;
 

@@ -53,10 +53,6 @@ namespace EndlessHorizon
 
         internal LevelCells Cells(int level) => Judged(level) ? levels[level - 1] : null;
 
-#if EH_DEV
-        internal void Forget() => Array.Clear(levels, 0, levels.Length);
-#endif
-
         internal IEnumerable<bool> JudgeSteps(int level)
         {
             if (failed) yield break;

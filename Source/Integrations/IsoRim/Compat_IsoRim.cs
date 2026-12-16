@@ -188,10 +188,6 @@ namespace EndlessHorizon
             if (frame == shownFrame) return;
             shownFrame = frame;
             shown = View3DActive();
-#if EH_DEV
-            if (IsoRimDev.Off) shown = false;
-            IsoRimDev.Frame(shown);
-#endif
             if (!shown) return;
             squash = Mathf.Max(HeightSquash(), 0.0001f);
             wallHeight = Mathf.Max(WallHeightOption(), 0.01f);

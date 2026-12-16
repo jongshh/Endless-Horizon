@@ -36,9 +36,6 @@ namespace EndlessHorizon
             int count;
             using(random.Enter())
             {
-#if EH_DEV
-                GenerationReference.CheckMineralRandom(map);
-#endif
                 float rate=new FloatRange(density,density).RandomInRange;
                 if (!map.IsStartingMap) rate*=Current.Game.storyteller.difficulty.nomadicMineableResourcesFactor;
                 count=GenStep_Scatterer.CountFromPer10kCells(rate,map);

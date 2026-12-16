@@ -120,9 +120,6 @@ namespace EndlessHorizon
         {
             Detail = detail;
             HorizonInfo.Report(Owner, "mode", detail);
-#if EH_DEV
-            Log.Message(IntegrationLog.Prefix + "Waves: " + detail);
-#endif
         }
 
         private static string Register(Harmony harmony)
@@ -298,9 +295,6 @@ namespace EndlessHorizon
         {
             var into = new OutsideShore[1];
             foreach (bool step in ComputeShore(map, into)) yield return step;
-#if EH_DEV
-            if (into[0] != null) DevDiff(shores.Current(map), into[0]);
-#endif
             shores.Made(map, into[0]);
         }
 
@@ -384,128 +378,6 @@ namespace EndlessHorizon
             o.Version = ReadShore(map, true, out int now, out _, out _) ? now : -1;
             into[0] = o;
         }
-
-#if EH_DEV
-        private static void DevDiff(OutsideShore old, OutsideShore now)
-        {
-            try
-            {
-                if (old == null) return;
-                if (old.GW != now.GW || old.GH != now.GH || old.R != now.R)
-                {
-                    Log.Message(IntegrationLog.Prefix + "EH_WAVESDIFF shape changed");
-                    return;
-                }
-                int n = now.Kind.Length;
-                int bits = 0, shown = 0, inMap = 0, outside = 0;
-                int calm4 = 0, calm3 = 0, calm2 = 0;
-                float calmMax = 0f, calmMaxQuiet = 0f;
-                var changed = new bool[n];
-                var hard = new bool[n];
-                for (int i = 0; i < n; i++)
-                {
-                    float dc = Math.Abs(old.Calm[i] - now.Calm[i]);
-                    bool b = old.Kind[i] != now.Kind[i] || old.Rock[i] != now.Rock[i] || old.Frozen[i] != now.Frozen[i]
-                        || (old.Covered != null && old.Covered[i]) != (now.Covered != null && now.Covered[i])
-                        || BitConverter.SingleToInt32Bits(old.Signed[i]) != BitConverter.SingleToInt32Bits(now.Signed[i])
-                        || BitConverter.SingleToInt32Bits(old.Calm[i]) != BitConverter.SingleToInt32Bits(now.Calm[i])
-                        || BitConverter.SingleToInt32Bits(old.Reach[i]) != BitConverter.SingleToInt32Bits(now.Reach[i])
-                        || BitConverter.SingleToInt32Bits(old.Clearance[i]) != BitConverter.SingleToInt32Bits(now.Clearance[i]);
-                    if (b) bits++;
-                    if (dc > 1e-4f) calm4++;
-                    if (dc > 1e-3f) calm3++;
-                    if (dc > 1e-2f) calm2++;
-                    calmMax = Math.Max(calmMax, dc);
-                    hard[i] = old.Kind[i] != now.Kind[i] || old.Rock[i] != now.Rock[i] || Math.Abs(old.Signed[i] - now.Signed[i]) > 1e-3f;
-                    bool s = old.Kind[i] != now.Kind[i] || old.Rock[i] != now.Rock[i] || old.Frozen[i] != now.Frozen[i]
-                        || (old.Covered != null && old.Covered[i]) != (now.Covered != null && now.Covered[i])
-                        || Math.Abs(old.Signed[i] - now.Signed[i]) > 1e-3f || Math.Abs(old.Reach[i] - now.Reach[i]) > 1e-3f
-                        || dc > 5e-3f || Math.Abs(Math.Min(old.Clearance[i], 4f) - Math.Min(now.Clearance[i], 4f)) > 1e-3f;
-                    if (!s) continue;
-                    changed[i] = true;
-                    shown++;
-                    int x = i % now.GW - now.R, z = i / now.GW - now.R;
-                    if (now.InMap(x, z)) inMap++;
-                    else outside++;
-                }
-                var near = new bool[n];
-                for (int i = 0; i < n; i++)
-                {
-                    if (!hard[i]) continue;
-                    int hx = i % now.GW, hz = i / now.GW;
-                    for (int dz = -20; dz <= 20; dz++)
-                        for (int dx = -20; dx <= 20; dx++)
-                        {
-                            int x = hx + dx, z = hz + dz;
-                            if (x >= 0 && z >= 0 && x < now.GW && z < now.GH) near[z * now.GW + x] = true;
-                        }
-                }
-                for (int i = 0; i < n; i++)
-                    if (!near[i]) calmMaxQuiet = Math.Max(calmMaxQuiet, Math.Abs(old.Calm[i] - now.Calm[i]));
-                int size = Section.Size, strips = 0, stripsShown = 0, stripsBits = 0, edge = 0, edgeShown = 0;
-                var all = new List<(CellRect rect, bool inside, bool shownHere)>();
-                int x0 = (int)Math.Floor(-now.R / (double)size) * size, z0 = (int)Math.Floor(-now.R / (double)size) * size;
-                for (int sx = x0; sx < now.W + now.R; sx += size)
-                {
-                    for (int sz = z0; sz < now.H + now.R; sz += size)
-                    {
-                        var rect = new CellRect(sx, sz, size, size);
-                        bool inside = sx >= 0 && sz >= 0 && sx + size <= now.W && sz + size <= now.H;
-                        if (inside && sx >= OutsideShore.InnerBand && sz >= OutsideShore.InnerBand
-                            && sx + size <= now.W - OutsideShore.InnerBand && sz + size <= now.H - OutsideShore.InnerBand) continue;
-                        if (!SeaNear(old, rect) && !SeaNear(now, rect)) continue;
-                        bool touched = false, touchedBits = false;
-                        foreach (IntVec3 c in rect.ExpandedBy(OutsideShore.AskedBand))
-                        {
-                            if (!now.InGrid(c.x, c.z)) continue;
-                            int i = now.Idx(c.x, c.z);
-                            touched |= changed[i];
-                            if (!touchedBits)
-                                touchedBits = old.Kind[i] != now.Kind[i] || BitConverter.SingleToInt32Bits(old.Calm[i]) != BitConverter.SingleToInt32Bits(now.Calm[i])
-                                    || BitConverter.SingleToInt32Bits(old.Signed[i]) != BitConverter.SingleToInt32Bits(now.Signed[i]);
-                            if (touched && touchedBits) break;
-                        }
-                        all.Add((rect, inside, touched));
-                        if (inside)
-                        {
-                            edge++;
-                            if (touched) edgeShown++;
-                        }
-                        else
-                        {
-                            strips++;
-                            if (touched) stripsShown++;
-                            if (touchedBits) stripsBits++;
-                        }
-                    }
-                }
-                int stripsRebuilt = 0, edgeRebuilt = 0;
-                foreach ((CellRect rect, bool inside, bool _) in all)
-                {
-                    bool hit = false;
-                    foreach ((CellRect asked, bool _, bool shownThere) in all)
-                    {
-                        if (!shownThere) continue;
-                        CellRect a = asked.ExpandedBy(OutsideShore.AskedBand);
-                        int dx = Math.Max(0, Math.Max(a.minX - rect.maxX, rect.minX - a.maxX)), dz = Math.Max(0, Math.Max(a.minZ - rect.maxZ, rect.minZ - a.maxZ));
-                        if (Math.Max(dx, dz) > 40) continue;
-                        hit = true;
-                        break;
-                    }
-                    if (!hit) continue;
-                    if (inside) edgeRebuilt++;
-                    else stripsRebuilt++;
-                }
-                Log.Message(IntegrationLog.Prefix + $"EH_WAVESDIFF version {old.Version}->{now.Version} cells bits={bits} shown={shown} (inMap={inMap} outside={outside}) "
-                    + $"calm>1e-4={calm4} >1e-3={calm3} >1e-2={calm2} max={calmMax:G3} maxFar={calmMaxQuiet:G3} | strips bits={stripsBits} shown={stripsShown} rebuilt={stripsRebuilt}/{strips} "
-                    + $"| edge shown={edgeShown} rebuilt={edgeRebuilt}/{edge}");
-            }
-            catch (Exception ex)
-            {
-                Log.ErrorOnce(IntegrationLog.Prefix + "Waves field diff (dev) failed. " + ex, 0x45485745);
-            }
-        }
-#endif
 
         internal static void CoverFlood(bool[] covered, bool[] flooded, float[] signed)
         {
@@ -1152,9 +1024,6 @@ namespace EndlessHorizon
         private static void Changed(Map map, string id, CellRect area)
         {
             epoch++;
-#if EH_DEV
-            if (id == "surface.frozen") Log.Message(IntegrationLog.Prefix + $"EH_WAVESFROZEN {area}");
-#endif
             if (dropPending) DropProvider();
             if (id == "disposed")
             {
@@ -1179,9 +1048,6 @@ namespace EndlessHorizon
                 if (Narrows && !whole && before != null && o != null && before != o) watch.Checks.Enqueue((before, o));
                 if (o != null && ReadShore(map, true, out int now, out _, out _) && !Ours(watch, o.Version, now))
                 {
-#if EH_DEV
-                    Log.Message(IntegrationLog.Prefix + $"EH_WAVESASK stale {o.Version}->{now}: {(Narrows ? "probe" : "whole ring")}");
-#endif
                     if (Narrows)
                     {
                         watch.ProbeWanted = true;
@@ -1281,9 +1147,6 @@ namespace EndlessHorizon
             {
                 if (!Ours(watch, watch.LastVersion, v))
                 {
-#if EH_DEV
-                    Log.Message(IntegrationLog.Prefix + $"EH_WAVESASK version {watch.LastVersion}->{v}: {(Narrows ? "probe" : "whole ring")}");
-#endif
                     if (Narrows)
                     {
                         watch.ProbeWanted = true;
@@ -1299,9 +1162,6 @@ namespace EndlessHorizon
                         foreach (CellRect section in watch.SeaSections)
                         {
                             if (!TouchedSince(shore, section, watch.LastLocal)) continue;
-#if EH_DEV
-                            Log.Message(IntegrationLog.Prefix + $"EH_WAVESASK local {section}");
-#endif
                             AskRefresh(map, section);
                         }
                     }
@@ -1431,9 +1291,6 @@ namespace EndlessHorizon
             if (shown == null || next == null || !SameGrid(shown, next) || shown.Asked.Count == 0)
             {
                 if (shown != null || next != null) AskRefresh(map, HorizonSpace.Bounds(map));
-#if EH_DEV
-                Log.Message(IntegrationLog.Prefix + $"EH_WAVESPROBE {start}->{next?.Version}: whole ring (shown={shown != null} next={next != null})");
-#endif
                 yield break;
             }
             var ask = new List<CellRect>();
@@ -1448,9 +1305,6 @@ namespace EndlessHorizon
                 if (Shows(shown, next, section)) ask.Add(section);
                 if ((++k & 15) == 0) yield return false;
             }
-#if EH_DEV
-            Log.Message(IntegrationLog.Prefix + $"EH_WAVESPROBE {shown.Version}->{next.Version}{(moved ? " (moved)" : "")}: {(ask.Count == 0 ? "nothing shows" : "asks " + string.Join(" ", ask))}");
-#endif
             if (ask.Count == 0)
             {
                 probesQuiet++;
@@ -1483,9 +1337,6 @@ namespace EndlessHorizon
                 if (!after.Rebuilt.Contains(strip) && SeaNear(after, strip) && Shows(before, after, strip)) ask.Add(strip);
                 if ((++k & 15) == 0) yield return false;
             }
-#if EH_DEV
-            if (ask.Count > 0) Log.Message(IntegrationLog.Prefix + $"EH_WAVESCHECK {before.Version}->{after.Version}: asks {string.Join(" ", ask)}");
-#endif
             checksAsked += ask.Count;
             foreach (CellRect rect in ask) AskRefresh(map, rect);
         }

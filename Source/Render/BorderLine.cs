@@ -15,9 +15,6 @@ namespace EndlessHorizon
         private static Material MaterialFor(Color color)
         {
             bool flat = false;
-#if EH_DEV
-            flat = HorizonDebug.FlatBorderLine;
-#endif
             if (material == null || flat != materialFlat || color.r != materialColor.r || color.g != materialColor.g
                 || color.b != materialColor.b || color.a != materialColor.a)
             {

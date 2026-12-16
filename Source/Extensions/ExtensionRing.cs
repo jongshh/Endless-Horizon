@@ -29,10 +29,6 @@ namespace EndlessHorizon
             internal readonly HashSet<SectionLayer> Reused = new HashSet<SectionLayer>();
             internal readonly List<SectionLayer> Made = new List<SectionLayer>();
             internal double SpentMs, LongestMs;
-#if EH_DEV
-            internal float StartedAt;
-            internal int StartedFrame;
-#endif
 
             internal void Abort()
             {
@@ -75,9 +71,6 @@ namespace EndlessHorizon
         private Pass initial;
         private bool live;
         private int firstSlot;
-#if EH_DEV
-        internal static bool OwnBudgets;
-#endif
 
         internal IReadOnlyList<OwnerWork> Owners => owners;
 
@@ -146,9 +139,6 @@ namespace EndlessHorizon
                     }
                     double unit = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
                     spent += unit;
-#if EH_DEV
-                    if (unit > 0.2) HorizonPerf.Record($"dev {step.Owner} step unit", unit);
-#endif
                     if (!more) break;
                     yield return false;
                 }
@@ -207,18 +197,11 @@ namespace EndlessHorizon
                 pass.Made.Add(layer);
                 bool before = EdgeJoin.Regenerating;
                 EdgeJoin.Regenerating = true;
-#if EH_DEV
-                long started = Stopwatch.GetTimestamp();
-#endif
                 try
                 {
                     using (ExtensionScopes.EnterAll(map, registration.Scopes)) layer.Regenerate();
                 }
                 finally { EdgeJoin.Regenerating = before; }
-#if EH_DEV
-                double ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
-                HorizonPerf.Record($"dev {registration.Owner} strip {registration.Type.Name}", ms);
-#endif
                 return true;
             }
         }
@@ -353,9 +336,6 @@ namespace EndlessHorizon
             for (int k = 0; k < slots; k++)
             {
                 int i = (first + k) % slots;
-#if EH_DEV
-                if (OwnBudgets) budget.Restart();
-#endif
                 if (i == owners.Count)
                 {
                     Redraw(budget);
@@ -379,10 +359,6 @@ namespace EndlessHorizon
                 {
                     var pass = new Pass { Areas = refresh.Global ? null : new List<CellRect>(refresh.Areas) };
                     pass.Work = RefreshSteps(work, pass).GetEnumerator();
-#if EH_DEV
-                    pass.StartedAt = Time.realtimeSinceStartup;
-                    pass.StartedFrame = frame;
-#endif
                     refresh.Building = pass;
                     refresh.Dirty = refresh.Global = false;
                     refresh.Areas.Clear();
@@ -406,10 +382,6 @@ namespace EndlessHorizon
             pass.Work = null;
             HorizonPerf.Record($"extension {work.Owner} rebuild total", pass.SpentMs);
             HorizonPerf.Record($"extension {work.Owner} rebuild longest frame", pass.LongestMs);
-#if EH_DEV
-            HorizonPerf.Record($"dev {work.Owner} rebuild wall", (Time.realtimeSinceStartup - pass.StartedAt) * 1000.0);
-            HorizonPerf.Record($"dev {work.Owner} rebuild frames (as ms)", frame - pass.StartedFrame + 1);
-#endif
             refresh.Building = null;
             refresh.Ready = pass;
             refresh.ReadyFrame = frame;
@@ -490,14 +462,8 @@ namespace EndlessHorizon
             do
             {
                 (SectionLayer layer, LayerRegistration registration) = redraw.Dequeue();
-#if EH_DEV
-                long one = Stopwatch.GetTimestamp();
-#endif
                 try { layer.Regenerate(); }
                 catch (Exception ex) { ExtensionRegistry.Fail(registration, ex); }
-#if EH_DEV
-                HorizonPerf.Record($"dev {registration.Owner} edge section {registration.Type.Name}", (Stopwatch.GetTimestamp() - one) * 1000.0 / Stopwatch.Frequency);
-#endif
             }
             while (redraw.Count > 0 && budget.Elapsed.TotalMilliseconds < FrameBudgetMs);
             HorizonPerf.Record("extension edge sections (per frame)", (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
@@ -523,80 +489,11 @@ namespace EndlessHorizon
             }
         }
 
-#if EH_DEV
-        internal static readonly HashSet<string> HiddenOwners = new HashSet<string>();
-
-        internal IEnumerable<string> OwnerNames => owners.Select(o => o.Owner);
-
-        internal IEnumerable<string> DescribeAt(IntVec3 c)
-        {
-            foreach (OwnerWork work in owners)
-                foreach (Strip strip in work.Shown)
-                {
-                    if (!strip.Rect.Contains(c)) continue;
-                    var subs = strip.Layer.subMeshes;
-                    for (int i = 0; i < subs.Count; i++)
-                    {
-                        LayerSubMesh sm = subs[i];
-                        int here = 0, total = sm.mesh == null ? 0 : sm.mesh.vertexCount;
-                        if (sm.mesh != null)
-                            foreach (Vector3 v in sm.mesh.vertices)
-                                if (v.x >= c.x - 0.01f && v.x <= c.x + 1.01f && v.z >= c.z - 0.01f && v.z <= c.z + 1.01f) here++;
-                        yield return $"{work.Owner} {strip.Layer.GetType().Name} strip={strip.Rect} sub={i} "
-                                     + $"mat={sm.material?.name} shader={sm.material?.shader?.name} tex={sm.material?.mainTexture?.name} "
-                                     + $"verts={total} here={here} finalized={sm.finalized} disabled={sm.disabled}";
-                    }
-                }
-        }
-
-        internal IEnumerable<string> CoverageIn(string owner, int sub, CellRect window)
-        {
-            var hit = new bool[window.Width * window.Height];
-            var strips = new List<string>();
-            foreach (OwnerWork work in owners)
-            {
-                if (work.Owner != owner) continue;
-                foreach (Strip strip in work.Shown)
-                {
-                    if (!strip.Rect.Overlaps(window)) continue;
-                    strips.Add(strip.Rect.ToString());
-                    var subs = strip.Layer.subMeshes;
-                    for (int s = 0; s < subs.Count; s++)
-                    {
-                        if (sub >= 0 && s != sub || subs[s].mesh == null) continue;
-                        Vector3[] v = subs[s].mesh.vertices;
-                        int[] t = subs[s].mesh.triangles;
-                        for (int i = 0; i + 2 < t.Length; i += 3)
-                        {
-                            Vector3 m = (v[t[i]] + v[t[i + 1]] + v[t[i + 2]]) / 3f;
-                            int x = Mathf.FloorToInt(m.x), z = Mathf.FloorToInt(m.z);
-                            if (x >= window.minX && x <= window.maxX && z >= window.minZ && z <= window.maxZ)
-                                hit[(z - window.minZ) * window.Width + x - window.minX] = true;
-                        }
-                    }
-                }
-            }
-            yield return $"{owner} sub={sub} window={window} strips={string.Join(" ", strips)}";
-            var line = new System.Text.StringBuilder();
-            for (int z = window.maxZ; z >= window.minZ; z--)
-            {
-                line.Clear();
-                line.Append(z.ToString().PadLeft(5)).Append(' ');
-                for (int x = window.minX; x <= window.maxX; x++)
-                    line.Append(hit[(z - window.minZ) * window.Width + x - window.minX] ? '#' : '.');
-                yield return line.ToString();
-            }
-        }
-#endif
-
         internal int DrawLayers(CellRect view)
         {
             int calls = 0;
             foreach (OwnerWork work in owners)
             {
-#if EH_DEV
-                if (HiddenOwners.Contains(work.Owner)) continue;
-#endif
                 foreach (Strip strip in work.Shown)
                 {
                     if (!strip.Rect.Overlaps(view) || !ExtensionRegistry.Presents(strip.Registration)) continue;

@@ -993,9 +993,6 @@ namespace EndlessHorizon
             internal double ReadMs, WorkerMs, GroundMs, MistMs, FlyMs, HotMs, MakeMs, MakeLongestMs, UploadMs;
             internal int ReadSteps, MakeSteps, MakeLongestGc, MatNew;
             internal double ReadLongestMs, OwnReadLongestMs, MatMs, MatLongestMs;
-#if EH_DEV
-            internal int DrawsGround, DrawsMist, DrawsFlies, DrawsPool, DrawsSteam;
-#endif
 
             internal void Destroy()
             {
@@ -1261,12 +1258,7 @@ namespace EndlessHorizon
                         s.Band = band;
                     }
                 }
-#if EH_DEV
-                s.DrawsGround = s.DrawsMist = s.DrawsFlies = s.DrawsPool = s.DrawsSteam = 0;
-                if (!HiddenGround) s.DrawsGround = Pieces(s.Ground, seen, at);
-#else
                 Pieces(s.Ground, seen, at);
-#endif
                 if (s.MistMat != null || s.PoolMat != null)
                 {
                     RealisticWaterRiver.Rivers rivers = RealisticWaterRiver.Results.Current(map);
@@ -1275,10 +1267,6 @@ namespace EndlessHorizon
                 if (s.Mist.Count > 0 && s.MistReady)
                 {
                     float level = mistLevelFn(comp);
-#if EH_DEV
-                    if (ForceLevels) level = 1f;
-                    if (HiddenMist) level = 0f;
-#endif
                     if (level > 0.005f)
                     {
                         if (level != s.MistLevel)
@@ -1286,19 +1274,12 @@ namespace EndlessHorizon
                             s.MistLevel = level;
                             s.MistMat.color = new Color(1f, 1f, 1f, level);
                         }
-#if EH_DEV
-                        s.DrawsMist =
-#endif
                         Pieces(s.Mist, seen, lifted);
                     }
                 }
                 if (s.Flies.Count > 0)
                 {
                     float level = flyLevelFn(comp);
-#if EH_DEV
-                    if (ForceLevels) level = 1f;
-                    if (HiddenFlies) level = 0f;
-#endif
                     if (level > 0.005f)
                     {
                         if (level != s.FlyLevel)
@@ -1306,26 +1287,14 @@ namespace EndlessHorizon
                             s.FlyLevel = level;
                             s.FlyMat.color = new Color(1f, 1f, 1f, level);
                         }
-#if EH_DEV
-                        s.DrawsFlies =
-#endif
                         Pieces(s.Flies, seen, at);
                     }
                 }
-#if EH_DEV
-                if (!HiddenHot)
-#endif
                 {
                     if (s.PoolReady)
                     {
-#if EH_DEV
-                        s.DrawsPool =
-#endif
                         Pieces(s.Pool, seen, lifted);
                     }
-#if EH_DEV
-                    s.DrawsSteam =
-#endif
                     Pieces(s.Steam, seen, lifted);
                 }
             }
@@ -1379,15 +1348,6 @@ namespace EndlessHorizon
                 + $"fireflies {s.FlyQuads}, hot spring pool {s.PoolCells} / steam {s.SteamCells} cells; read {N(s.ReadMs)} ms (inside the bank's read of "
                 + $"{s.ReadSteps} steps, longest {N(s.ReadLongestMs)}), worker {N(s.WorkerMs)} ms, meshes and materials {N(s.MakeMs)} ms in {s.MakeSteps} steps "
                 + $"(longest {N(s.MakeLongestMs)}; {s.MatNew} new materials, longest {N(s.MatLongestMs)}), upload {N(s.UploadMs)} ms ({s.HotTexels} texels)");
-#if EH_DEV
-            Log.Message($"{IntegrationLog.Prefix}EH_RWSHEETS made map={map.uniqueID} groundFans={s.GroundFans} groundPieces={s.Ground.Count} "
-                + $"looks={s.Looks} mistCells={s.MistCells} mistPieces={s.Mist.Count} flies={s.FlyQuads} flyPieces={s.Flies.Count} "
-                + $"poolCells={s.PoolCells} steamCells={s.SteamCells} hotTexels={s.HotTexels} readMs={N(s.ReadMs)} workerMs={N(s.WorkerMs)} "
-                + $"groundMs={N(s.GroundMs)} mistMs={N(s.MistMs)} flyMs={N(s.FlyMs)} hotMs={N(s.HotMs)} makeMs={N(s.MakeMs)} "
-                + $"makeLongestMs={N(s.MakeLongestMs)} uploadMs={N(s.UploadMs)} readSteps={s.ReadSteps} readLongestMs={N(s.ReadLongestMs)} "
-                + $"ownReadLongestMs={N(s.OwnReadLongestMs)} makeSteps={s.MakeSteps} makeLongestGc={s.MakeLongestGc} matNew={s.MatNew} "
-                + $"matMs={N(s.MatMs)} matLongestMs={N(s.MatLongestMs)}");
-#endif
         }
 
         internal static void Fail(string step, Exception error)
@@ -1399,39 +1359,5 @@ namespace EndlessHorizon
             HorizonInfo.Report(Owner, "sheets outside", Detail);
         }
 
-#if EH_DEV
-        internal static bool HiddenGround, HiddenMist, HiddenFlies, HiddenHot, ForceLevels;
-
-        internal static string Summary(Map map)
-        {
-            string N(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
-            string head = $"on={on} broken={broken} detail=\"{Detail}\"";
-            Sheets s = map == null ? null : Results.Current(map);
-            if (s == null) return head + " sheets=none";
-            MapComponent comp = Compat_RealisticWater.CompOf(map);
-            float mist = comp != null ? mistLevelFn(comp) : -1f, flies = comp != null ? flyLevelFn(comp) : -1f;
-            CellRect view = HorizonView.ViewOf(map);
-            int InView(List<Sheets.Piece> list)
-            {
-                int k = 0;
-                foreach (Sheets.Piece p in list) if (p.Rect.Overlaps(view)) k++;
-                return k;
-            }
-            int Verts(List<Sheets.Piece> list)
-            {
-                int k = 0;
-                foreach (Sheets.Piece p in list) k += p.Mesh != null ? p.Mesh.vertexCount : 0;
-                return k;
-            }
-            return head + $" ring={s.Sx}x{s.Sz} readMs={N(s.ReadMs)} readSteps={s.ReadSteps} readLongestMs={N(s.ReadLongestMs)} ownReadLongestMs={N(s.OwnReadLongestMs)}"
-                + $" workerMs={N(s.WorkerMs)} makeMs={N(s.MakeMs)} makeSteps={s.MakeSteps} makeLongestMs={N(s.MakeLongestMs)} makeLongestGc={s.MakeLongestGc}"
-                + $" matNew={s.MatNew} matLongestMs={N(s.MatLongestMs)} uploadMs={N(s.UploadMs)}"
-                + $" | ground on={!HiddenGround} fans={s.GroundFans} looks={s.Looks} pieces={s.Ground.Count} verts={Verts(s.Ground)} inView={InView(s.Ground)} draws={s.DrawsGround} texels=0 buildMs={N(s.GroundMs)}"
-                + $" | mist on={!HiddenMist} cells={s.MistCells} pieces={s.Mist.Count} inView={InView(s.Mist)} draws={s.DrawsMist} level={N(mist)} ringData={s.MistReady} texels=0(RW-02's) buildMs={N(s.MistMs)}"
-                + $" | fireflies on={!HiddenFlies} quads={s.FlyQuads} pieces={s.Flies.Count} inView={InView(s.Flies)} draws={s.DrawsFlies} level={N(flies)} texels=0 buildMs={N(s.FlyMs)}"
-                + $" | hot on={!HiddenHot} poolCells={s.PoolCells} steamCells={s.SteamCells} pieces={s.Pool.Count}+{s.Steam.Count} draws={s.DrawsPool}+{s.DrawsSteam} ringData={s.PoolReady} texels={s.HotTexels} buildMs={N(s.HotMs)} uploadMs={N(s.UploadMs)}"
-                + $" force={ForceLevels}";
-        }
-#endif
     }
 }

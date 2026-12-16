@@ -383,18 +383,6 @@ namespace EndlessHorizon
                         }
                 }
 
-#if EH_DEV
-                internal int DevTilesDone
-                {
-                    get
-                    {
-                        int n = 0;
-                        foreach (Tile t in grid)
-                            if (t != null && t.Done) n++;
-                        return n;
-                    }
-                }
-#endif
             }
         }
     }

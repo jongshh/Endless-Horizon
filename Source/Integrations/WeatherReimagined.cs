@@ -164,17 +164,11 @@ namespace EndlessHorizon
         public static bool KeepShadowOutside(ref bool __result)
         {
             if (!on || !HorizonView.PrintingCell.IsValid) return true;
-#if EH_DEV
-            if (ShadowsAsBefore) return true;
-#endif
             __result = true;
             return false;
         }
 
         internal static Mesh SkyOf(Map map) => sky.Current(map)?.Open;
-#if EH_DEV
-        internal static bool ShadowsAsBefore;
-#endif
 
         internal static Mesh OutsideSkyOf(Map map) => sky.Current(map)?.All;
 

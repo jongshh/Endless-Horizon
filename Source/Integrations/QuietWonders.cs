@@ -102,6 +102,7 @@ namespace EndlessHorizon
             {
                 MethodInfo scanOpen = M(mesh, "ScanOpen", ChunkScan);
                 AddChunkGroup("cloud shadows", new[] { M(sky, "DrawClouds", MapFirst(2)) }, null, new[] { M(sky, "DrawClouds", MapFirst(2)), ensure, scanOpen }, scanOpen);
+                CellGroup(OpenCells(scanOpen));
                 drawFog = M(sky, "DrawFog", MapFirst(2));
                 MethodInfo fogScan = M(sky, "FogScan", ChunkScan), fogRow = M(sky, "FogRow", p => p.Length == 5 && p[0].ParameterType == typeof(Map));
                 MethodInfo wrapU = M(mesh, "WrapU", p => p.Length == 2 && p[0].ParameterType == typeof(int)), wrapV = M(mesh, "WrapV", p => p.Length == 2 && p[0].ParameterType == typeof(int));
@@ -617,9 +618,6 @@ namespace EndlessHorizon
             decidedFrame = frame;
             decided = null;
             hasPlain = false;
-#if EH_DEV
-            if (DevOff) return null;
-#endif
             int drop = (int)dropField.GetValue(null);
             if (map == null || drop != 0 && !levels || !HorizonInfo.IsActive(map) || !HorizonInfo.IsBuilt(map)) return null;
             if (HorizonExtensions.StateOf(Owner) != "active") return null;
@@ -670,10 +668,6 @@ namespace EndlessHorizon
             CellRect seen = HorizonView.ViewOf(__0);
             if (seen.Width <= 0 || seen.Height <= 0) return;
             __1 = Zone(ctx, seen.ExpandedBy(2));
-#if EH_DEV
-            DevWidened++;
-            DevLastWidened = __1;
-#endif
         }
 
         public static Exception ExitFinalizer(Exception __exception)
@@ -840,9 +834,6 @@ namespace EndlessHorizon
         private static readonly float[] lookDrawn = new float[BlockCells], lookRoof = new float[BlockCells],
             lookFog = new float[BlockCells], lookRock = new float[BlockCells];
         private static readonly TerrainDef[] lookTerrain = new TerrainDef[BlockCells];
-#if EH_DEV
-        internal static int DevSurfAlone, DevDripsAlone, DevBlocksRead, DevShoreSlices, DevShoreFilled, DevShoreOpenSea, DevShoreCells;
-#endif
 
         internal sealed class Lookout
         {
@@ -933,9 +924,6 @@ namespace EndlessHorizon
                             bool some = sea ? SeaIn(map, look.Cells(bx, bz)) : SeepIn(map, look.Cells(bx, bz));
                             look.Keep(bx, bz, some);
                             found = some ? Lookout.Something : Lookout.Nothing;
-#if EH_DEV
-                            DevBlocksRead++;
-#endif
                         }
                         if (found == Lookout.Something) return false;
                     }
@@ -946,10 +934,6 @@ namespace EndlessHorizon
                     + " failed; that effect scans the zone as before. " + ex, sea ? 0x45485153 : 0x45485144);
                 return false;
             }
-#if EH_DEV
-            if (sea) DevSurfAlone++;
-            else DevDripsAlone++;
-#endif
             depth++;
             ctx = null;
             return true;
@@ -1090,11 +1074,6 @@ namespace EndlessHorizon
             shoreW = w;
             shoreH = h;
             shoreMap = map;
-#if EH_DEV
-            DevShoreSlices++;
-            DevShoreOpenSea += openSea;
-            DevShoreCells = n;
-#endif
         }
 
         internal static int OpenSea(byte[] bits, int w, int h, int x0, int z0, int width, int height)
@@ -1177,9 +1156,6 @@ namespace EndlessHorizon
                     memo.Keep(slot, (ushort)(Memo.SideAsked | Memo.ZoneAsked | Memo.FogAsked | Memo.Filled
                         | (inZone ? Memo.IsInZone : 0) | (fogged ? Memo.IsFogged : 0)));
                     if ((memo.Known(slot) & Memo.TerrainAsked) == 0) memo.Keep(slot, fillTop[j] ?? AskTerrain(k, c));
-#if EH_DEV
-                    DevShoreFilled++;
-#endif
                 }
             return true;
         }
@@ -1414,49 +1390,22 @@ namespace EndlessHorizon
             return qwViewRect();
         }
 
-#if EH_DEV
-        internal static int DevLiftCalls, DevLiftCtx, DevLiftOurs, DevLiftRaised, DevSeenCalls, DevSeenOurs, DevWidened;
-        internal static CellRect DevLastWidened;
-        internal static int DevLiftMinZ = int.MaxValue, DevLiftMaxZ = int.MinValue;
-        internal static bool DevOff;
-#endif
-
         public static bool SeenPrefix(Map __0, IntVec3 __1, ref bool __result)
         {
-#if EH_DEV
-            DevSeenCalls++;
-#endif
             Ctx k = Current;
             if (k == null || k.Drop == 0 || __0 != k.Map || !Outside(k, __1)) return true;
             __result = InZone(k, __1);
-#if EH_DEV
-            DevSeenOurs++;
-#endif
             return false;
         }
 
         public static bool LiftPrefix(Map __0, ref Vector3 __1, ref bool __result)
         {
-#if EH_DEV
-            DevLiftCalls++;
-            if (Current != null) DevLiftCtx++;
-#endif
             Ctx k = Current;
             if (k == null || k.Drop == 0 || __0 != k.Map) return true;
             IntVec3 c = __1.ToIntVec3();
             if (!Outside(k, c)) return true;
             __result = InZone(k, c);
             if (__result) __1.z += k.Drop;
-#if EH_DEV
-            DevLiftOurs++;
-            if (__result)
-            {
-                DevLiftRaised++;
-                int z = Mathf.FloorToInt(__1.z);
-                if (z < DevLiftMinZ) DevLiftMinZ = z;
-                if (z > DevLiftMaxZ) DevLiftMaxZ = z;
-            }
-#endif
             return false;
         }
 

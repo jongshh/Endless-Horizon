@@ -8,7 +8,7 @@ namespace EndlessHorizon
 {
     internal class EndlessHorizonMod : Mod
     {
-        public const string Version = "1.0.1.2";
+        public const string Version = "1.0.1.3";
         public const string LogPrefix = HorizonLog.Prefix;
 
         public static HorizonSettings Settings
@@ -17,13 +17,8 @@ namespace EndlessHorizon
             set => HorizonSettings.Current = value;
         }
 
-#if EH_DEV
-        public static readonly bool IsDevBuild = true;
-        public static readonly bool ProbeMode = Environment.GetEnvironmentVariable("ENDLESS_HORIZON_PROBE") == "1";
-#else
         public static readonly bool IsDevBuild = false;
         public static readonly bool ProbeMode = false;
-#endif
 
         public EndlessHorizonMod(ModContentPack content) : base(content)
         {
@@ -203,16 +198,7 @@ namespace EndlessHorizon
             settingsHeight = list.CurHeight + 12f;
             list.End();
             Widgets.EndScrollView();
-#if EH_DEV
-            settingsView = inRect.height;
-#endif
         }
-
-#if EH_DEV
-        internal static string SettingsScrollReport => $"content={settingsHeight:F0} view={settingsView:F0} scroll={settingsScroll.y:F0}";
-        internal static void ScrollSettings(float y) => settingsScroll = new Vector2(0f, y);
-        private static float settingsView;
-#endif
 
         private static void AskReset(HorizonSettings st)
         {

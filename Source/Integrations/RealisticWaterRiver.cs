@@ -218,9 +218,6 @@ namespace EndlessHorizon
             try
             {
                 bool use = r != null && On && Compat_RealisticWater.Presenting() && r.W == c.W && r.H == c.H;
-#if EH_DEV
-                use &= !Compat_RealisticWater.Off && !Hidden;
-#endif
                 if (use && r.Region)
                 {
                     MapComponent comp = Compat_RealisticWater.CompOf(map);
@@ -512,26 +509,5 @@ namespace EndlessHorizon
             Log.Error(IntegrationLog.Prefix + "Realistic Water: " + step + " failed; its river outside the map reads the map's edge again for this session. " + error);
         }
 
-#if EH_DEV
-        internal static bool Hidden;
-
-        internal static string Summary(Map map)
-        {
-            string head = $"on={on} broken={broken} detail=\"{Detail}\" riverDefs={(riverDefs == null ? -1 : riverDefs.Count)}";
-            if (map == null || !copies.TryGetValue(map, out Copies c)) return head + " copies=none";
-            Rivers r = Results.Current(map);
-            string state = c.Applied == null ? "rw-globals" : c.Applied == FallbackMark ? "rw-own" : "ring";
-            int inCache = 0;
-            Dictionary<(TerrainDef, bool, ColorDef), Material> cache = cacheRef(map.terrainGrid);
-            foreach (Material m in c.Materials)
-                foreach (Material v in cache.Values)
-                    if (v == m) { inCache++; break; }
-            int textures = 0;
-            if (r != null) foreach (Texture2D t in r.Textures) if (t != null) textures++;
-            string overlay = r == null || !r.Region ? "" : $" region=lift{r.Lift} overlayPieces={r.Overlay.Count} overlayQuads={r.OverlayQuads} overlayFans={r.OverlayFans} overlayMaterials={r.OverlayMaterials.Count} band={r.Band.y}";
-            if (c.Applied is Rivers a && a.Region) state = "ring-overlay";
-            return head + $" copies={c.Materials.Count} inCache={inCache} state={state} ring={(r == null ? "none" : r.Sx + "x" + r.Sz)} textures={textures} hidden={Hidden}" + overlay;
-        }
-#endif
     }
 }

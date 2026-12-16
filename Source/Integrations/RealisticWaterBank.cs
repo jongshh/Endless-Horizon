@@ -449,14 +449,6 @@ namespace EndlessHorizon
                 + $"read {N(job.ReadMs)} ms (longest step {N(job.ReadLongestMs)}), worker {N(job.WorkerMs)} ms (its own thread), "
                 + $"textures and meshes {N(total)} ms (longest step {N(longest)})"
                 + (job.BankDef != null ? ", bank " + job.BankDef.defName : "") + RiverNote(rivers, job, riverMs));
-#if EH_DEV
-            Log.Message($"{IntegrationLog.Prefix}EH_RWBANK map={map.uniqueID} painted={job.Painted} stone={job.StoneOutside} "
-                + $"insidePainted={job.PaintedInside} insideStone={job.StoneInside} pieces={job.Pieces.Count} quads={job.Quads} "
-                + $"ring={job.Sx}x{job.Sz} readMs={N(job.ReadMs)} readLongestMs={N(job.ReadLongestMs)} readSteps={job.ReadSteps} "
-                + $"readLongestStep={job.ReadLongestStep} readLongestGc={job.ReadLongestGc} workerMs={N(job.WorkerMs)} "
-                + $"finishMs={N(total)} finishLongestMs={N(longest)} bank={job.BankDef?.defName ?? "-"} "
-                + $"riverTextures={rivers?.Made ?? 0} riverWorkerMs={N(job.RiverMs)} riverFinishMs={N(riverMs)}");
-#endif
         }
 
         private static string RiverNote(RealisticWaterRiver.Rivers rivers, Job job, double ms) => rivers == null ? ""
@@ -495,26 +487,10 @@ namespace EndlessHorizon
             for (int z = 0; z < sz; z++)
             {
                 var row = new CellRect(b.minX, b.minZ + z, sx, 1);
-#if EH_DEV
-                var probe = Stopwatch.StartNew();
-                bool ok = HorizonWorld.CopyTerrain(map, "terrain.top", row, rowTop);
-                ProbeSlow("terrain.top", z, probe);
-                ok = ok && HorizonWorld.CopyTerrain(map, "terrain.base", row, rowBase);
-                ProbeSlow("terrain.base", z, probe);
-                ok = ok && HorizonWorld.Copy(map, "surface.rock", row, rowRock);
-                ProbeSlow("surface.rock", z, probe);
-                ok = ok && HorizonWorld.Copy(map, "surface.polluted", row, rowPol);
-                ProbeSlow("surface.polluted", z, probe);
-                ok = ok && HorizonWorld.Copy(map, "surface.frozen", row, rowIce);
-                ProbeSlow("surface.frozen", z, probe);
-                ok = ok && (rowShown == null || HorizonWorld.Copy(map, "space.outside", row, rowShown));
-                if (!ok)
-#else
                 if (!HorizonWorld.CopyTerrain(map, "terrain.top", row, rowTop) || !HorizonWorld.CopyTerrain(map, "terrain.base", row, rowBase)
                     || !HorizonWorld.Copy(map, "surface.rock", row, rowRock) || !HorizonWorld.Copy(map, "surface.polluted", row, rowPol)
                     || !HorizonWorld.Copy(map, "surface.frozen", row, rowIce)
                     || rowShown != null && !HorizonWorld.Copy(map, "space.outside", row, rowShown))
-#endif
                     throw new InvalidOperationException("the ring could not be read");
                 ReadRow(map, job, shape, z, rowTop, rowBase, rowRock, rowPol, rowIce, rowShown, rock, known, seen);
                 if (sheets != null && !RealisticWaterSheets.ReadRow(map, sheets, row, z * sx)) sheets = null;
@@ -628,15 +604,6 @@ namespace EndlessHorizon
                 if (top.IsWater || bas.IsWater) job.WaterLaid[(top, bas)] = false;
             }
         }
-
-#if EH_DEV
-        private static void ProbeSlow(string what, int row, Stopwatch probe)
-        {
-            if (probe.Elapsed.TotalMilliseconds > 2.0)
-                Log.Message($"{IntegrationLog.Prefix}EH_RWBANK slow read {what} row={row} ms={probe.Elapsed.TotalMilliseconds:0.0}");
-            probe.Restart();
-        }
-#endif
 
         private static float RiverWidth(Map map)
         {
@@ -925,10 +892,6 @@ namespace EndlessHorizon
             bool sheets = RealisticWaterSheets.Showing(map);
             bool river = RealisticWaterRiver.Overlaying(map);
             if (bank == null && !sheets && !river || map != Find.CurrentMap || !Compat_RealisticWater.Presenting()) return;
-#if EH_DEV
-            if (Compat_RealisticWater.Off) return;
-            if (Hidden) bank = null;
-#endif
             MapComponent comp = Compat_RealisticWater.CompOf(map);
             if (comp == null || !Compat_RealisticWater.Built(comp) || !Compat_RealisticWater.HasWater(comp)) return;
             if (river) RealisticWaterRiver.DrawOverlay(map, view, comp);
@@ -1016,19 +979,5 @@ namespace EndlessHorizon
             Log.Error(IntegrationLog.Prefix + "Realistic Water: " + step + " failed; its bank stays off outside the map for this session. " + error);
         }
 
-#if EH_DEV
-        internal static bool Hidden;
-
-        internal static string Summary(Map map)
-        {
-            Bank bank = map == null ? null : banks.Current(map);
-            string head = $"on={on} broken={broken} state={HorizonExtensions.StateOf(Owner)} detail=\"{Detail}\"";
-            if (bank == null) return head + " bank=none";
-            CellRect view = HorizonView.ViewOf(map);
-            int inView = 0;
-            foreach (Bank.Piece p in bank.Pieces) if (p.Rect.Overlaps(view)) inView++;
-            return head + $" painted={bank.Painted} pieces={bank.Pieces.Count} quads={bank.Quads} piecesInView={inView} textures={bank.Textures.Length}";
-        }
-#endif
     }
 }

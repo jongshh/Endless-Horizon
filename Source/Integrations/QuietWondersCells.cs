@@ -186,6 +186,21 @@ namespace EndlessHorizon
             new CellEdit { What = "%", Count = 2, To = Own(nameof(PosMod)), At = (c, i) => c[i].opcode == OpCodes.Rem },
         };
 
+        internal static CellEdit[] OpenScanEdits() => new[]
+        {
+            new CellEdit { What = "no run (-1)", Count = 2, To = Own(nameof(W_NoRun)), At = (c, i) => c[i].opcode == OpCodes.Ldc_I4_M1 },
+            new CellEdit
+            {
+                What = "run started (0)", Count = 3, To = Own(nameof(W_RunFrom)),
+                At = (c, i) => LoadsInt(c[i], 0) && i > 0 && i + 1 < c.Count && LoadsLocal(c[i - 1], 1)
+                    && (Is(c[i + 1], OpCodes.Bge, OpCodes.Bge_S) || Is(c[i + 1], OpCodes.Blt, OpCodes.Blt_S)),
+            },
+        };
+
+        public static int W_NoRun() => int.MinValue;
+
+        public static int W_RunFrom() => int.MinValue + 1;
+
         internal static CellEdit[] FogScanEdits() => new[]
         {
             DivBy(ChunkSize, 2),
@@ -250,6 +265,8 @@ namespace EndlessHorizon
             Log.Error(IntegrationLog.Prefix + "Quiet Wonders: " + original.DeclaringType?.Name + "." + original.Name + " is not as read at startup ("
                 + wrong + "); another mod's transpiler may have changed it. '" + e.Group + "' stays on the map.");
         }
+
+        private static string OpenCells(MethodInfo scanOpen) => EditCells("cloud shadows", scanOpen, OpenScanEdits());
 
         private static string FogCells(Type sky, MethodInfo fogScan, MethodInfo fogRow, MethodInfo ensure, MethodInfo wrapU, MethodInfo wrapV)
         {

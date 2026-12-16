@@ -9,15 +9,9 @@ namespace EndlessHorizon
     {
         public static void Prefix(MapDrawer __instance)
         {
-#if EH_DEV
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
-#endif
             try
             {
                 MapCover.Apply(__instance);
-#if EH_DEV
-                DrawCost.Cover(start);
-#endif
             }
             catch (Exception ex)
             {

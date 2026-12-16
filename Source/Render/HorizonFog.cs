@@ -32,11 +32,7 @@ namespace EndlessHorizon
         private bool maskStale;
 
         private bool Gpu =>
-#if EH_DEV
-            gpuMat != null && !HorizonDebug.FogCpu;
-#else
             gpuMat != null;
-#endif
 
         internal static string Path => HorizonAssets.FogState;
 
@@ -220,14 +216,8 @@ namespace EndlessHorizon
                     pixels[i] = new Color32(bright, bright, bright, (byte)(a * 255f));
                 }
             }
-#if EH_DEV
-            long computed = System.Diagnostics.Stopwatch.GetTimestamp();
-#endif
             tex.SetPixels32(0, 0, texW, texH, pixels);
             tex.Apply(false);
-#if EH_DEV
-            HorizonDebug.FogUploadMs += (System.Diagnostics.Stopwatch.GetTimestamp() - computed) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-#endif
         }
 
         public static bool SelfLit;
@@ -395,11 +385,7 @@ namespace EndlessHorizon
             }
             if (!InView(view))
             {
-#if EH_DEV
-                if (!HorizonDebug.FogAlways) return false;
-#else
                 return false;
-#endif
             }
             int frame = Time.frameCount;
             if (colourFrame != frame)
@@ -417,9 +403,6 @@ namespace EndlessHorizon
                 }
                 gpuMat.SetFloat("_FogTime", now);
                 gpuMat.SetFloat("_Clouds", clouds ? 1f : 0f);
-#if EH_DEV
-                HorizonDebug.FogDraws++;
-#endif
                 return true;
             }
             if (clouds && now - lastUpdate >= UpdateInterval || clouds != lastClouds || rampChanged)
@@ -427,19 +410,8 @@ namespace EndlessHorizon
                 lastUpdate = now;
                 lastClouds = clouds;
                 rampChanged = false;
-#if EH_DEV
-                long started = System.Diagnostics.Stopwatch.GetTimestamp();
-#endif
                 Rebuild(now, clouds);
-#if EH_DEV
-                HorizonDebug.FogUpdates++;
-                HorizonDebug.FogUpdateMs += (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-#endif
             }
-#if EH_DEV
-            HorizonDebug.FogDraws++;
-            if (clouds && now - lastUpdate > UpdateInterval) HorizonDebug.FogStaleDraws++;
-#endif
             return true;
         }
 
@@ -477,11 +449,6 @@ namespace EndlessHorizon
             Color c = CurrentColor;
             Shader.SetGlobalVector(ColorId, new Vector4(c.r, c.g, c.b, 1f));
         }
-
-#if EH_DEV
-        internal string GlobalsCheck() => $"corner=({-reachCells},{-reachCells}) cells={texW * CellsPerPx}x{texH * CellsPerPx} px={texW}x{texH} "
-            + $"gpu={Gpu} colour=({CurrentColor.r:F3},{CurrentColor.g:F3},{CurrentColor.b:F3}) sheetTime={(gpuMat != null ? gpuMat.GetFloat("_FogTime") : -1f):F2}";
-#endif
 
         internal static void UnbindGlobals(bool unlessBound)
         {

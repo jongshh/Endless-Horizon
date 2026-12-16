@@ -513,9 +513,6 @@ namespace EndlessHorizon
             if (made.Result?.Reused == true) reusedBuilds++;
             HorizonInfo.Report(Owner, "PF-11 field builds", $"{builds}, {reusedBuilds} of them kept the water and remade the ice only");
             HorizonInfo.Report(Owner, "rocks outside", LivingWatersRocks.Detail);
-#if EH_DEV
-            if (DevVerify && made.Result?.Reused == true) Verify(map, made.Result);
-#endif
             waters.Made(map, made.Result);
         }
 
@@ -550,66 +547,6 @@ namespace EndlessHorizon
                 if (a[i] != b[i]) return false;
             return true;
         }
-
-#if EH_DEV
-        internal static bool DevVerify;
-        internal static int DevVerified, DevVerifyFailed;
-
-        private static void Verify(Map map, OutsideWater kept)
-        {
-            var whole = new Making();
-            foreach (bool _ in ComputeSteps(map, whole, null)) { }
-            OutsideWater o = whole.Result;
-            var moved = new List<string>();
-            var differs = new List<string>();
-            void Read<T>(string name, T[] a, T[] b) where T : IEquatable<T>
-            {
-                if (!Same(a, b)) moved.Add(name);
-            }
-            void Kept<T>(string name, T[] a, T[] b) where T : IEquatable<T>
-            {
-                if (!Same(a, b)) differs.Add(name);
-            }
-            if (o == null) differs.Add("no field");
-            else
-            {
-                Read("Kind", kept.Kind, o.Kind);
-                Read("Flavor", kept.Flavor, o.Flavor);
-                Read("Roofed", kept.Roofed, o.Roofed);
-                Read("DeepCells", kept.DeepCells, o.DeepCells);
-                Read("Soggy", kept.Soggy, o.Soggy);
-                Read("Covered", kept.Covered, o.Covered);
-                if (!Same(kept.Flood, o.Flood)) moved.Add("Flood");
-                if (kept.Version != o.Version || kept.FloodVersion != o.FloodVersion) moved.Add("Version");
-                bool water = moved.Count == 0;
-                Read("Frozen", kept.Frozen, o.Frozen);
-                if (water)
-                {
-                    Kept("Signed", kept.Signed, o.Signed);
-                    Kept("Deep", kept.Deep, o.Deep);
-                    Kept("Sea", kept.Sea, o.Sea);
-                    Kept("NearFlavor", kept.NearFlavor, o.NearFlavor);
-                    Kept("MarshDist", kept.MarshDist, o.MarshDist);
-                    Kept("MarshReach", kept.MarshReach, o.MarshReach);
-                    Kept("LakeId", kept.LakeId, o.LakeId);
-                    if (kept.AnyMarsh != o.AnyMarsh) differs.Add("AnyMarsh");
-                    if (kept.Lakes.Count != o.Lakes.Count) differs.Add("Lakes");
-                    else
-                        for (int i = 0; i < o.Lakes.Count; i++)
-                        {
-                            LakeInfo a = kept.Lakes[i], b = o.Lakes[i];
-                            if (a.Middle != b.Middle || a.Extent != b.Extent || a.Roofed != b.Roofed || a.Marshy != b.Marshy) { differs.Add("Lakes"); break; }
-                        }
-                    if (!moved.Contains("Frozen")) Kept("Ice", kept.Ice, o.Ice);
-                    Kept("Along", kept.Along, o.Along);
-                }
-            }
-            DevVerified++;
-            if (differs.Count > 0) DevVerifyFailed++;
-            Log.Message(IntegrationLog.Prefix + $"EH_LWREUSE same={differs.Count == 0} differs=[{string.Join(",", differs)}] "
-                + $"readMoved=[{string.Join(",", moved)}] verified={DevVerified} failed={DevVerifyFailed}");
-        }
-#endif
 
         internal static IEnumerable<CellRect> Pieces(CellRect band)
         {
@@ -759,9 +696,6 @@ namespace EndlessHorizon
 
             foreach (bool step in BlindSteps(o)) yield return step;
             if (o.Blind != null) o.Seam.Over = o.OverShare;
-#if EH_DEV
-            if (DevBlindLog) LogBlind(o);
-#endif
 
             o.Along = new float[n];
             var realAlong = (float[])alongCells.GetValue(field);
@@ -948,9 +882,6 @@ namespace EndlessHorizon
 
         internal static IEnumerable<bool> BlindSteps(OutsideWater o)
         {
-#if EH_DEV
-            if (DevBlindOff) yield break;
-#endif
             int cw = o.W + 1, done = 0;
             float[] blind = null;
             foreach ((int ex, int ez) in o.Seam.Corners())
@@ -990,60 +921,6 @@ namespace EndlessHorizon
             float t = Mathf.Clamp01((gap - BlindFrom) / (BlindTo - BlindFrom));
             return t * t * (3f - 2f * t);
         }
-
-#if EH_DEV
-        internal static bool DevBlindLog = true;
-
-        internal static bool DevBlindOff;
-
-        internal static void DevRefresh(Map map) => HorizonInfo.RequestRefresh(map, Owner, HorizonSpace.Bounds(map));
-
-        private static void LogBlind(OutsideWater o)
-        {
-            var bins = new int[7];
-            float[] edges = { 0.25f, 0.5f, 1f, 1.5f, 2f, 3f };
-            int count = 0, blindCorners = 0, mapCorners = 0;
-            float max = 0f;
-            (int x, int z) at = (0, 0);
-            foreach ((int x, int z) in o.Seam.Corners())
-            {
-                float gap = BlindGap(o, x, z);
-                int b = 0;
-                while (b < edges.Length && gap >= edges[b]) b++;
-                bins[b]++;
-                count++;
-                if (BlindShare(gap) > 0f) blindCorners++;
-                if (gap > max) { max = gap; at = (x, z); }
-            }
-            if (o.Blind != null) foreach (float s in o.Blind) if (s > 0f) mapCorners++;
-            Log.Message(IntegrationLog.Prefix + $"EH_LWBLIND edge corners={count} gaps <0.25:{bins[0]} <0.5:{bins[1]} <1:{bins[2]} <1.5:{bins[3]} <2:{bins[4]} <3:{bins[5]} >=3:{bins[6]}"
-                + $" max={max:0.00} at ({at.x},{at.z}) blind edge corners={blindCorners} map corners moved={mapCorners}");
-
-            var blind = new List<(int x, int z)>();
-            foreach ((int x, int z) c in o.Seam.Corners()) if (BlindShare(BlindGap(o, c.x, c.z)) > 0f) blind.Add(c);
-            var done = new bool[blind.Count];
-            for (int i = 0; i < blind.Count; i++)
-            {
-                if (done[i]) continue;
-                var run = new List<(int x, int z)> { blind[i] };
-                done[i] = true;
-                for (int k = 0; k < run.Count; k++)
-                    for (int j = 0; j < blind.Count; j++)
-                        if (!done[j] && Math.Max(Math.Abs(blind[j].x - run[k].x), Math.Abs(blind[j].z - run[k].z)) <= 2) { done[j] = true; run.Add(blind[j]); }
-                int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
-                float shore = 0f, deep = 0f, ice = 0f, marsh = 0f;
-                foreach ((int x, int z) in run)
-                {
-                    minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minZ = Math.Min(minZ, z); maxZ = Math.Max(maxZ, z);
-                    shore = Math.Max(shore, Gap(o.Seam.Value("Corner", x, z), o.ShoreAt(x, z), 4f));
-                    deep = Math.Max(deep, Gap(o.Seam.Value("DeepCorner", x, z), o.DeepAt(x, z), 1.5f));
-                    ice = Math.Max(ice, Gap(o.Seam.Value("IceCorner", x, z), o.IceAt(x, z), 4f));
-                    marsh = Math.Max(marsh, Gap(o.Seam.Value("MarshCorner", x, z), o.MarshAt(x, z), 4f));
-                }
-                Log.Message(IntegrationLog.Prefix + $"EH_LWBLIND run x={minX}..{maxX} z={minZ}..{maxZ} corners={run.Count} shore={shore:0.00} deep={deep:0.00} ice={ice:0.00} marsh={marsh:0.00}");
-            }
-        }
-#endif
 
         private sealed class AlongHeap
         {
@@ -1707,15 +1584,9 @@ namespace EndlessHorizon
                 object field = fieldFor.Invoke(null, new object[] { map });
                 if ((int)version.GetValue(field) != o.Version || (int)floodVersion.GetValue(field) != o.FloodVersion)
                 {
-#if EH_DEV
-                    Log.Message(IntegrationLog.Prefix + $"EH_LWASK stale {o.Version}->{version.GetValue(field)} flood {o.FloodVersion}->{floodVersion.GetValue(field)}: whole ring");
-#endif
                     HorizonInfo.RequestRefresh(map, Owner, HorizonSpace.Bounds(map));
                 }
             }
-#if EH_DEV
-            else if (id == "surface.frozen") Log.Message(IntegrationLog.Prefix + $"EH_LWFROZEN {area}");
-#endif
             else if (id == "terrain.base" && IntegrationWater.Within(map, area, 8, t => t.IsWater))
             {
                 HorizonInfo.RequestRefresh(map, Owner, area);
@@ -1778,11 +1649,6 @@ namespace EndlessHorizon
         internal static string SunDetail { get; private set; } = "off";
         internal static int SunRebuilds, SunChecks;
         internal static double SunMs, SunMaxMs;
-#if EH_DEV
-        internal static double SunFrameMaxMs;
-        internal static readonly int[] SunSlotsCharged = new int[SunSlotsPerFrame + 1];
-        internal static int SunWaitFrames, SunWaitMax;
-#endif
 
         private sealed class SunStrips
         {
@@ -1793,10 +1659,6 @@ namespace EndlessHorizon
             internal bool Checked;
             internal Vector2 LastSun;
             internal CellRect LastView;
-#if EH_DEV
-            internal readonly Dictionary<SectionLayer, int> RebuiltAt = new Dictionary<SectionLayer, int>();
-            internal int Waited;
-#endif
         }
 
         private static readonly ConditionalWeakTable<Map, SunStrips> sunStrips = new ConditionalWeakTable<Map, SunStrips>();
@@ -1857,17 +1719,11 @@ namespace EndlessHorizon
             {
                 sunMoved = null;
                 SunDetail = "not recognised (" + bound + "): the outside sun disc stays where its strip was made";
-#if EH_DEV
-                Log.Message(IntegrationLog.Prefix + "EH_LWSUN " + SunDetail);
-#endif
                 return;
             }
             harmony.Patch(regenerate, postfix: new HarmonyMethod(typeof(Compat_LivingWaters), nameof(SunRegeneratePostfix)) { priority = Priority.Last });
             SunDetail = "follows the sun" + (takeRebuild == null ? " (Living Waters' rebuild budget not found: one strip a frame)"
                 : slotsUsed == null ? " (Living Waters' rebuild counter not found: slots taken one by one)" : "");
-#if EH_DEV
-            Log.Message(IntegrationLog.Prefix + "EH_LWSUN " + SunDetail);
-#endif
         }
 
         public static void SunRegeneratePostfix(SectionLayer __instance)
@@ -1894,18 +1750,12 @@ namespace EndlessHorizon
                 if (layer.subMeshes.Count > 0 && sunExtent(layer) > 0f) continue;
                 s.Layers.RemoveAt(i);
                 s.Known.Remove(layer);
-#if EH_DEV
-                s.RebuiltAt.Remove(layer);
-#endif
             }
         }
 
         private static void FollowSun(Map map, CellRect view, SunStrips s)
         {
             if (HorizonInfo.IsBuilding(map)) return;
-#if EH_DEV
-            long frameStarted = Stopwatch.GetTimestamp();
-#endif
             try
             {
                 if (s.Due.Count > 0)
@@ -1932,13 +1782,6 @@ namespace EndlessHorizon
                 if (s.Due.Count > 0) RebuildDue(map, s);
             }
             catch (Exception ex) { SunFail("moving the outside lakes' sun disc", ex); }
-#if EH_DEV
-            finally
-            {
-                double frameMs = (Stopwatch.GetTimestamp() - frameStarted) * 1000.0 / Stopwatch.Frequency;
-                if (frameMs > SunFrameMaxMs) SunFrameMaxMs = frameMs;
-            }
-#endif
         }
 
         private static void RebuildDue(Map map, SunStrips s)
@@ -1950,25 +1793,13 @@ namespace EndlessHorizon
                 layer = s.Due.Peek();
                 if (layer.subMeshes.Count > 0 && sunExtent(layer) > 0f) break;
                 s.Due.Dequeue();
-#if EH_DEV
-                s.Waited = 0;
-#endif
             }
             int slots = SunSlots(riversSection(layer).CellRect);
             if (!TakeSunSlots(slots))
             {
-#if EH_DEV
-                s.Waited++;
-                SunWaitFrames++;
-                if (s.Waited > SunWaitMax) SunWaitMax = s.Waited;
-#endif
                 return;
             }
             s.Due.Dequeue();
-#if EH_DEV
-            s.Waited = 0;
-            SunSlotsCharged[slots]++;
-#endif
             IDisposable scope = HorizonExtensions.Enter(map, WaterScope);
             if (scope == null)
             {
@@ -1982,9 +1813,6 @@ namespace EndlessHorizon
             SunRebuilds++;
             SunMs += ms;
             if (ms > SunMaxMs) SunMaxMs = ms;
-#if EH_DEV
-            s.RebuiltAt[layer] = Time.frameCount;
-#endif
             HorizonInfo.Report(Owner, "sun outside", $"{SunDetail}: {SunRebuilds} strips made again, {SunMs / SunRebuilds:F2} ms avg, {SunMaxMs:F2} ms max ({SunChecks} looks)");
         }
 
@@ -1996,48 +1824,6 @@ namespace EndlessHorizon
             SunDetail = "off: " + what + " failed (see the log)";
             HorizonInfo.Report(Owner, "sun outside", SunDetail);
         }
-
-#if EH_DEV
-        internal static IEnumerable<string> DevSunReport(Map map)
-        {
-            yield return $"EH_LWSUN {SunDetail}; rebuilds={SunRebuilds} looks={SunChecks} ms avg={(SunRebuilds > 0 ? SunMs / SunRebuilds : 0):F3} max={SunMaxMs:F3}"
-                + $" frameMaxMs={SunFrameMaxMs:F3} slots(1/2/3)={SunSlotsCharged[1]}/{SunSlotsCharged[2]}/{SunSlotsCharged[3]}"
-                + $" waitFrames={SunWaitFrames} waitMax={SunWaitMax} lwUsedNow={(slotsUsed != null ? slotsUsed().ToString() : "unread")}"
-                + (sunOffset != null ? $" sunOffset={sunOffset()}" : "") + $" frame={Time.frameCount}";
-            if (sunMoved == null || sunExtent == null) yield break;
-            if (sunStrips.TryGetValue(map, out SunStrips s))
-            {
-                foreach (SectionLayer layer in s.Layers)
-                {
-                    yield return "EH_LWSUN outside " + DevDisc(layer) + "; rebuilt "
-                        + (s.RebuiltAt.TryGetValue(layer, out int at) ? (Time.frameCount - at) + " frames ago" : "never (as made)");
-                }
-                yield return $"EH_LWSUN due={s.Due.Count} followed={s.Layers.Count} firstWaited={s.Waited}"
-                    + (s.Due.Count > 0 ? $" firstSlots={SunSlots(riversSection(s.Due.Peek()).CellRect)}" : "");
-            }
-            else yield return "EH_LWSUN no outside lake strip with a sun disc on this map";
-        }
-
-        internal static Type DevLayerType => layerType;
-
-        internal static string DevDisc(SectionLayer layer)
-        {
-            if (layer == null || sunMoved == null || !(sunExtent(layer) > 0f)) return null;
-            float extent = sunExtent(layer);
-            Vector2 middle = sunMiddle(layer), madeAt = middle + sunBuilt(layer) * extent, nowAt = middle + sunOffset() * extent;
-            return $"strip={riversSection(layer).CellRect} live={layer.subMeshes.Count > 0} extent={extent:F1} middle={middle} "
-                + $"disc made at {madeAt} now {nowAt} off by {(nowAt - madeAt).magnitude:F2} cells";
-        }
-
-        internal static void DevSunLook(Map map)
-        {
-            if (sunStrips.TryGetValue(map, out SunStrips s))
-            {
-                s.Checked = false;
-                s.NextCheck = 0;
-            }
-        }
-#endif
 
         private static void BeforeDraw(Map map, CellRect view)
         {
@@ -2053,9 +1839,6 @@ namespace EndlessHorizon
             {
                 if (v != watch.LastVersion || flood != watch.LastFlood)
                 {
-#if EH_DEV
-                    Log.Message(IntegrationLog.Prefix + $"EH_LWASK version {watch.LastVersion}->{v} flood {watch.LastFlood}->{flood}: whole ring");
-#endif
                     HorizonInfo.RequestRefresh(map, Owner, HorizonSpace.Bounds(map));
                 }
                 else if (ice != watch.LastIce)
@@ -2075,9 +1858,6 @@ namespace EndlessHorizon
                         foreach (CellRect piece in bands.Length == 1 ? new[] { band } : Pieces(band))
                         {
                             if (bands.Length > 1 && !(bool)iceTouchedSince.Invoke(field, new object[] { watch.LastIce, piece })) continue;
-#if EH_DEV
-                            Log.Message(IntegrationLog.Prefix + $"EH_LWASK ice {watch.LastIce}->{ice} piece {piece}");
-#endif
                             HorizonInfo.RequestRefresh(map, Owner, piece);
                         }
                     }

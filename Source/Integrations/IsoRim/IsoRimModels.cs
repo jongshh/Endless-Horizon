@@ -30,10 +30,6 @@ namespace EndlessHorizon
         private static readonly List<FigureMeshPart> parts = new List<FigureMeshPart>();
         private static readonly Matrix4x4[] batch = new Matrix4x4[Batch];
 
-#if EH_DEV
-        internal static int DevInstances, DevDraws;
-#endif
-
         internal static int GroupOf(ModelHandle model, Color tint, string swatch)
         {
             var key = (model, tint, swatch ?? "");
@@ -66,9 +62,6 @@ namespace EndlessHorizon
 
         internal static void Flush(Verse.Map map, Verse.CellRect view)
         {
-#if EH_DEV
-            IsoRimDev.Begin();
-#endif
             for (int i = 0; i < groups.Count; i++)
             {
                 Group g = groups[i];
@@ -84,20 +77,11 @@ namespace EndlessHorizon
                         int n = Math.Min(Batch, g.Count - start);
                         Array.Copy(g.Queued, start, batch, 0, n);
                         Graphics.DrawMeshInstanced(part.Mesh, 0, mat, batch, n, null, ShadowCastingMode.Off, false, 0);
-#if EH_DEV
-                        DevDraws++;
-#endif
                     }
                 }
-#if EH_DEV
-                DevInstances += g.Count;
-#endif
                 g.Count = 0;
             }
             IsoRimLook.Sweep();
-#if EH_DEV
-            IsoRimDev.End();
-#endif
         }
     }
 }

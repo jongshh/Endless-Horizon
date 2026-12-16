@@ -203,9 +203,6 @@ namespace EndlessHorizon
         public static void CameraPostfix(CameraDriver __0)
         {
             CameraDriver driver = __0;
-#if EH_DEV
-            DevCameraCalls++;
-#endif
             if (cameraPos == null || !on || broken || driver == null) return;
             try
             {
@@ -214,9 +211,6 @@ namespace EndlessHorizon
                 if (map == null || !Banded(map, out Stack s) || !s.Managed || !Presenting() || !HorizonInfo.IsActive(map)) return;
                 int band = bandShown(map), ring = HorizonInfo.RingWidth(map);
                 if (band < groundBand(map) || ring <= 0) return;
-#if EH_DEV
-                DevCameraKept++;
-#endif
                 CellRect rows = bandRect(map, band);
                 Vector3 pos = cameraPos(driver);
                 float z = KeepWithin(cameraSize(driver), pos.z, rows.minZ - ring, rows.maxZ + 1 + ring);
@@ -231,18 +225,6 @@ namespace EndlessHorizon
                 Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the camera within the ring failed; for this session it may see past the ring north and south of a level. " + ex);
             }
         }
-
-#if EH_DEV
-        internal static int DevCameraCalls, DevCameraKept;
-        internal static string DevCameraState()
-        {
-            Map map = Find.CurrentMap;
-            bool banded = map != null && Banded(map, out Stack s) && s.Managed;
-            return $"patched={cameraPos != null} on={on} broken={broken} calls={DevCameraCalls} kept={DevCameraKept} state={Current.ProgramState} scribe={Scribe.mode} "
-                + $"calibrating={calibrating?.Invoke()} managed={banded} presenting={Presenting()} state={HorizonExtensions.StateOf(Owner)} active={map != null && HorizonInfo.IsActive(map)} "
-                + $"band={(map != null ? bandShown(map) : -1)} ground={(map != null ? groundBand(map) : -1)} ring={(map != null ? HorizonInfo.RingWidth(map) : -1)}";
-        }
-#endif
 
         internal static float KeepWithin(float size, float z, float south, float north)
         {

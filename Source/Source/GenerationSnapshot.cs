@@ -118,9 +118,6 @@ namespace EndlessHorizon
             foreach (TileMutatorWorker worker in list)
             {
                 IReadOnlyList<string> gap=generator.Mutators.StreamGapBefore(worker);
-#if EH_DEV
-                if (HorizonDebug.SkipStreamSearch) gap=null;
-#endif
                 if (gap!=null)
                 {
                     var found=new GenerationStreamSearch.Result();

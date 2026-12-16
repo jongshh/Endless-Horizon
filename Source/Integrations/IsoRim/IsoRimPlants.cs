@@ -28,12 +28,6 @@ namespace EndlessHorizon
         {
             bool modelsOn = Compat_IsoRim.ModelsOn();
             float cardSize = Compat_IsoRim.CardSize();
-#if EH_DEV
-            var dev = System.Diagnostics.Stopwatch.StartNew();
-            double devModel = 0;
-            int devReads = IsoRimDev.SinkReads, devCards = 0, devModels = 0;
-            double devSink = IsoRimDev.SinkMs;
-#endif
             foreach (IntVec3 c in rect)
             {
                 if (!HorizonSpace.IsOutside(map, c)) continue;
@@ -41,24 +35,13 @@ namespace EndlessHorizon
                 if (plant == null || plant.def?.plant == null) continue;
                 if (!plant.def.seeThroughFog && HorizonWorld.FoggedAt(map, c)) continue;
                 if (HorizonWorld.Value(map, "fog.opacity", c) >= Hidden) continue;
-#if EH_DEV
-                double devAt = dev.Elapsed.TotalMilliseconds;
-#endif
                 ThingModelInfo info = default;
                 bool model = modelsOn && !plant.LeaflessNow && Compat_IsoRim.GroundModel(plant, out info) && info.Model != null;
-#if EH_DEV
-                devModel += dev.Elapsed.TotalMilliseconds - devAt;
-                if (model) devModels++; else devCards++;
-#endif
                 if (model)
                     AddModel(plant, c, info, ref models, ref extent);
                 else
                     AddCards(layer, plant, c, plant.def.plant.IsTree ? 1f : cardSize, ref extent);
             }
-#if EH_DEV
-            if (dev.Elapsed.TotalMilliseconds > 2.0)
-                Log.Message($"[Endless Horizon] EH_ISORIM slow strip {rect} ms={dev.Elapsed.TotalMilliseconds:F2} sinkReads={IsoRimDev.SinkReads - devReads} sinkMs={IsoRimDev.SinkMs - devSink:F2} modelAskMs={devModel:F2} cards={devCards} models={devModels}");
-#endif
         }
 
         private static void AddModel(Plant plant, IntVec3 c, ThingModelInfo info, ref IsoRimModels.Strip models, ref Extent extent)
@@ -159,14 +142,7 @@ namespace EndlessHorizon
             Texture tex = mat.mainTexture;
             if (sinks.TryGetValue(tex, out float f)) return f;
             f = 0f;
-#if EH_DEV
-            var dev = System.Diagnostics.Stopwatch.StartNew();
-#endif
             Color32[] px = Compat_IsoRim.SpritePixels(tex, SinkSamples);
-#if EH_DEV
-            IsoRimDev.SinkReads++;
-            IsoRimDev.SinkMs += dev.Elapsed.TotalMilliseconds;
-#endif
             if (px != null && px.Length >= SinkSamples * SinkSamples)
             {
                 for (int row = 0; row < SinkSamples && f == 0f; row++)

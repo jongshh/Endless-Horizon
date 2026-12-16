@@ -336,39 +336,12 @@ namespace EndlessHorizon
         private static void FillStrip(object s, Map map, CellRect rect, bool loadMaterials)
         {
             SmoothTerrainGround g = grounds.Building(map) ?? throw new InvalidOperationException("no outside ground was read for this strip");
-#if EH_DEV
-            if (loadMaterials) CountWindow(g, grounds.Current(map), rect);
-#endif
             Cells c = Read(s, loadMaterials, WindowCells(rect));
             FillWindow(g, c, rect, loadMaterials, false, Smoothable, SeeThrough);
             if (!loadMaterials) return;
             hardEdgesField.SetValue(s, null);
             stripCells = c.Terrains;
         }
-
-#if EH_DEV
-        private static int windowsSame, windowsChanged;
-
-        private static void CountWindow(SmoothTerrainGround building, SmoothTerrainGround shown, CellRect rect)
-        {
-            bool same = shown != null && shown.Bounds == building.Bounds;
-            if (same)
-            {
-                CellRect window = rect.ExpandedBy(Reach);
-                const byte mask = unchecked((byte)~SmoothTerrainGround.Covered);
-                for (int z = window.minZ; z <= window.maxZ && same; z++)
-                    for (int x = window.minX; x <= window.maxX && same; x++)
-                    {
-                        int at = building.IndexOf(x, z);
-                        if (at < 0) continue;
-                        same = building.Top[at] == shown.Top[at] && (building.Flags[at] & mask) == (shown.Flags[at] & mask);
-                    }
-            }
-            if (same) windowsSame++;
-            else windowsChanged++;
-            HorizonInfo.Report(Owner, "dev strip windows", $"changed={windowsChanged} same={windowsSame}");
-        }
-#endif
 
         private static void FillEdge(object s, Map map, Section section, bool loadMaterials)
         {
@@ -408,12 +381,6 @@ namespace EndlessHorizon
             shoreSection = ShoreSnowOn && On && !broken && !shoreBroken ? section : null;
             shoreFilled.Clear();
             shoreMap = null;
-#if EH_DEV
-            shoreStarted = Stopwatch.GetTimestamp();
-            shoreFedNow = false;
-            shoreRedrawing = section;
-            shoreGcBefore = GC.CollectionCount(0);
-#endif
         }
 
         public static Exception ShoreRedrawFinalizer(Exception __exception)
@@ -421,72 +388,8 @@ namespace EndlessHorizon
             shoreSection = null;
             shoreFilled.Clear();
             shoreMap = null;
-#if EH_DEV
-            if (shoreStarted != 0 && !ShoreFramePaused) ShoreTimed(Stopwatch.GetTimestamp() - shoreStarted, shoreFedNow);
-            shoreStarted = 0;
-            if (shoreRedrawing != null) devAsked.Remove(shoreRedrawing.botLeft);
-            shoreRedrawing = null;
-#endif
             return __exception;
         }
-
-#if EH_DEV
-        internal static double ShoreFrameMostMs;
-        internal static int ShoreFrameMostRedraws, ShoreFrameMostFed, ShoreFrameMostAt = -1;
-        internal static bool ShoreFramePaused;
-        private static double shoreFrameMs;
-        private static int shoreFrameRedraws, shoreFrameFed, shoreFrame = -1;
-        private static long shoreStarted;
-        private static bool shoreFedNow;
-
-        internal static double ShoreRedrawMostMs;
-        internal static IntVec3 ShoreRedrawMostAt = IntVec3.Invalid;
-        internal static bool ShoreRedrawMostFed, ShoreRedrawMostAsked;
-        internal static int ShoreRedrawMostGc;
-        private static Section shoreRedrawing;
-        private static int shoreGcBefore;
-        private static readonly HashSet<IntVec3> devAsked = new HashSet<IntVec3>();
-
-        private static void ShoreTimed(long ticks, bool fed)
-        {
-            int frame = Time.frameCount;
-            if (frame != shoreFrame)
-            {
-                shoreFrame = frame;
-                shoreFrameMs = 0;
-                shoreFrameRedraws = shoreFrameFed = 0;
-            }
-            double one = ticks * 1000.0 / Stopwatch.Frequency;
-            if (one > ShoreRedrawMostMs)
-            {
-                ShoreRedrawMostMs = one;
-                ShoreRedrawMostAt = shoreRedrawing?.botLeft ?? IntVec3.Invalid;
-                ShoreRedrawMostFed = fed;
-                ShoreRedrawMostAsked = shoreRedrawing != null && devAsked.Contains(shoreRedrawing.botLeft);
-                ShoreRedrawMostGc = GC.CollectionCount(0) - shoreGcBefore;
-            }
-            shoreFrameMs += one;
-            shoreFrameRedraws++;
-            if (fed) shoreFrameFed++;
-            if (shoreFrameMs <= ShoreFrameMostMs) return;
-            ShoreFrameMostMs = shoreFrameMs;
-            ShoreFrameMostRedraws = shoreFrameRedraws;
-            ShoreFrameMostFed = shoreFrameFed;
-            ShoreFrameMostAt = frame;
-        }
-
-        internal static void ShoreFrameReset()
-        {
-            ShoreFrameMostMs = 0;
-            ShoreFrameMostRedraws = ShoreFrameMostFed = 0;
-            ShoreFrameMostAt = -1;
-            ShoreRedrawMostMs = 0;
-            ShoreRedrawMostAt = IntVec3.Invalid;
-            ShoreRedrawMostFed = ShoreRedrawMostAsked = false;
-            ShoreRedrawMostGc = 0;
-            ShoreEdgeMostMarks = 0;
-        }
-#endif
 
         public static void ShoreEvaluatePrefix(float[] depth, float[] polluted)
         {
@@ -505,9 +408,6 @@ namespace EndlessHorizon
                 {
                     ShoreRedraws++;
                     ShoreCellsFed += fed;
-#if EH_DEV
-                    shoreFedNow = true;
-#endif
                 }
             }
             catch (Exception ex)
@@ -617,9 +517,6 @@ namespace EndlessHorizon
                 int size = Section.Size;
                 q.Take(view, size, MarksInView, MarksElsewhere, marking);
                 queued -= marking.Count;
-#if EH_DEV
-                foreach ((int x, int z) in marking) devAsked.Add(new IntVec3(x, 0, z));
-#endif
                 foreach ((int x, int z) in marking)
                     HorizonInfo.RedrawMap(map, new CellRect(x, z, size, size), MapMeshFlagDefOf.Snow);
                 ShoreEdgeMarked += marking.Count;

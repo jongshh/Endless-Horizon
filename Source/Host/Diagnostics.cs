@@ -48,9 +48,6 @@ namespace EndlessHorizon
                 || text.IndexOf("jongsh.endlesshorizon", StringComparison.OrdinalIgnoreCase) >= 0
                 || text.IndexOf("EndlessHorizon.", StringComparison.Ordinal) >= 0;
             if (!ours) return;
-#if EH_DEV
-            if (text.StartsWith(DumpMarker, StringComparison.Ordinal)) return;
-#endif
             if (text.Length > MaxLogChars) text = text.Substring(0, MaxLogChars) + " …";
             string line = $"[{level} {Time.realtimeSinceStartup:0}s] {text}";
             lock (gate)
@@ -59,21 +56,6 @@ namespace EndlessHorizon
                 while (recent.Count > MaxLogLines) recent.RemoveFirst();
             }
         }
-
-#if EH_DEV
-        private const string DumpMarker = EndlessHorizonMod.LogPrefix + "EH_DIAG ";
-        private const int DumpChunk = 6000;
-        private static int dumps;
-
-        public static void LogReport()
-        {
-            string text = Collect();
-            int id = ++dumps, parts = (text.Length + DumpChunk - 1) / DumpChunk;
-            Log.ResetMessageCount();
-            for (int i = 0; i < parts; i++)
-                Log.Message($"{DumpMarker}{id} {i + 1}/{parts}|{text.Substring(i * DumpChunk, Math.Min(DumpChunk, text.Length - i * DumpChunk))}");
-        }
-#endif
 
         public static string BuiltLine(HorizonState s)
         {

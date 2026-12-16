@@ -18,9 +18,6 @@ namespace EndlessHorizon
         private static MethodInfo clearGlobals;
         private static bool broken;
         private static Map boundFor;
-#if EH_DEV
-        internal static bool Off;
-#endif
 
         private static readonly string[] TextureNames = { "_RRiv_Field", "_RRiv_Flow", "_RRiv_Cells", "_RRiv_Bed", "_RRiv_Decor",
             "_RRiv_Plume", "_RRiv_Tox", "_RRiv_Sea", "_RRiv_SeaRock", "_RRiv_Hot", "_RRiv_Tide", "_RRiv_Shore", "_RRiv_Bank",
@@ -107,9 +104,6 @@ namespace EndlessHorizon
             try
             {
                 bool on = Presenting();
-#if EH_DEV
-                on &= !Off;
-#endif
                 if (!on)
                 {
                     Unbind();
@@ -323,26 +317,5 @@ namespace EndlessHorizon
             Log.Error(IntegrationLog.Prefix + "Realistic Water: " + step + " failed; the water outside is drawn as without this integration for this session. " + error);
         }
 
-#if EH_DEV
-        internal static string Report(Map map)
-        {
-            MapState s = StateOf(map);
-            FieldShape shape = FieldShape.Of(map);
-            if (s.EdgeKey == int.MinValue && shape.W > 0 && shape.Ring > 0) EdgeTextures(map, s, shape);
-            string spot = s.Spot.IsValid ? s.Spot.x + "," + s.Spot.z + "," + s.SpotSteps : "none";
-            return $"comp={s.Comp != null} built={(s.Comp != null && builtRef(s.Comp))} anyWater={(s.Comp != null && waterRef(s.Comp))} current={map == Find.CurrentMap} "
-                + $"mode={s.Mode.Replace(' ', '_')} outsideWater={s.OutsideWater} spot={spot} off={Off} broken={broken}";
-        }
-
-        internal static string SimulateDry(Map map)
-        {
-            MapState s = StateOf(map);
-            if (s.Comp == null) return "no Realistic Water";
-            bool dry = waterRef(s.Comp);
-            waterRef(s.Comp) = !dry;
-            if (dry) clearGlobals.Invoke(null, null);
-            return "dry=" + dry;
-        }
-#endif
     }
 }
