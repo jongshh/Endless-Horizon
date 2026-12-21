@@ -29,6 +29,61 @@ namespace EndlessHorizon
             }
         }
 
+        internal const float MaxEdgeDisagreement = 0.25f;
+        internal float EdgeDisagreement = -1f;
+        internal bool EdgeDropped => EdgeDisagreement > MaxEdgeDisagreement;
+
+        internal IEnumerable<bool> CheckEdgeSteps(Map map, HorizonDomain domain)
+        {
+            if (Source == null && Fallback == null) yield break;
+            var measured = new float[2];
+            foreach (bool step in MeasureEdgeSteps(map, domain, Source, Fallback, measured)) yield return step;
+            EdgeDisagreement = measured[0];
+            HorizonPerf.Record("coast edge check", measured[1]);
+            if (EdgeDisagreement <= MaxEdgeDisagreement)
+            {
+                Origin += $"; edge disagreement {EdgeDisagreement:F2}";
+                yield break;
+            }
+            Origin += $"; edge disagreement {EdgeDisagreement:F2} → not used outside, the map's sea is followed";
+            Source = null;
+            Fallback = null;
+        }
+
+        internal static IEnumerable<bool> MeasureEdgeSteps(Map map, HorizonDomain domain, CoastNoise.Source source, CoastFallback fallback, float[] result)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            System.Func<TerrainDef, bool> sea = CoastNoise.SeaPredicate(map);
+            float max = source != null ? CoastNoise.ShallowMax(source.worker) : 0f;
+            int valid = 0, wrong = 0, sinceYield = 0;
+            for (int z = 0; z < domain.H; z++)
+            {
+                using (source != null ? new CoastNoise.Scope(source) : (System.IDisposable)null)
+                {
+                    for (int x = 0; x < domain.W; x++)
+                    {
+                        if (!domain.InBand(x, z, 3)) continue;
+                        var c = new IntVec3(x, 0, z);
+                        TerrainDef t = map.terrainGrid.BaseTerrainAt(c);
+                        if (t == null || !t.natural || t.bridge || t.dontRender || t.IsRiver || CoastNoise.Ignorable(map, c)) continue;
+                        bool predicted = source != null ? CoastNoise.Value(source, c) < max : fallback.PredictedSea(c);
+                        valid++;
+                        sinceYield++;
+                        if (predicted != sea(t)) wrong++;
+                    }
+                }
+                if (sinceYield >= 512)
+                {
+                    sinceYield = 0;
+                    clock.Stop();
+                    yield return false;
+                    clock.Start();
+                }
+            }
+            result[0] = valid == 0 ? 0f : wrong / (float)valid;
+            result[1] = (float)clock.Elapsed.TotalMilliseconds;
+        }
+
         internal static CoastSource Resolve(Map map, bool useCoast, CoastNoise.Source overrideSource)
         {
             var source = new CoastSource();

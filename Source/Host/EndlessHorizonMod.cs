@@ -8,7 +8,7 @@ namespace EndlessHorizon
 {
     internal class EndlessHorizonMod : Mod
     {
-        public const string Version = "1.0.1.3";
+        public const string Version = "1.0.1.4";
         public const string LogPrefix = HorizonLog.Prefix;
 
         public static HorizonSettings Settings

@@ -126,6 +126,7 @@ namespace EndlessHorizon
             FleckMirror(harmony);
             DirtyUp(harmony);
             Camera(harmony);
+            LeaveZoneAndMouse(harmony);
         }
 
         private static void DirtyUp(Harmony harmony)
@@ -610,6 +611,93 @@ namespace EndlessHorizon
             if (below && top > cut.SouthEnd) top = cut.SouthEnd;
             if (above && bottom < cut.NorthStart) bottom = cut.NorthStart;
             return bottom < top;
+        }
+
+        private struct ViewRows
+        {
+            internal int Frame, MapId;
+            internal bool Ring, Above;
+            internal int MinZ, MaxZ;
+        }
+
+        private static ViewRows viewRows = new ViewRows { Frame = -1 };
+
+        private static bool RowsInView(Map map, out ViewRows rows)
+        {
+            int frame = Time.frameCount;
+            if (viewRows.Frame != frame || viewRows.MapId != map.uniqueID)
+            {
+                var next = new ViewRows { Frame = frame, MapId = map.uniqueID };
+                if (LevelInView(map, out CellRect level, out int shift))
+                {
+                    next.Ring = true;
+                    next.Above = shift > 0;
+                    next.MinZ = level.minZ;
+                    next.MaxZ = level.maxZ;
+                }
+                viewRows = next;
+            }
+            rows = viewRows;
+            return rows.Ring;
+        }
+
+        private static readonly AccessTools.FieldRef<ExitMapGrid, Map> exitGridMap = AccessTools.FieldRefAccess<ExitMapGrid, Map>("map");
+
+        private static void LeaveZoneAndMouse(Harmony harmony)
+        {
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(ExitMapGrid), nameof(ExitMapGrid.ExitMapGridUpdate)), prefix: Patch(nameof(LeaveZonePrefix)));
+            }
+            catch (Exception ex)
+            {
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the surface's leave zone off the levels above could not be set up; it can show on the ring of the level above the surface. " + ex);
+            }
+            try
+            {
+                Type descend = AccessTools.TypeByName("AsAboveSoBelow.ABMouseDescend");
+                MethodInfo drop = descend == null ? null : AccessTools.Method(descend, "TryDrop", new[] { typeof(IntVec3), typeof(int).MakeByRefType() });
+                if (drop != null && drop.IsStatic && drop.ReturnType == typeof(bool))
+                    harmony.Patch(drop, prefix: Patch(nameof(DropPrefix)));
+                else Log.Message(IntegrationLog.Prefix + "As above, So below II: its seeing through to lower levels with the mouse changed; over the ring the mouse may pick a cell of the level below.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the mouse over the ring on its own cell could not be set up; it may pick a cell of the level below. " + ex);
+            }
+        }
+
+        public static bool LeaveZonePrefix(ExitMapGrid __instance)
+        {
+            if (!on || broken) return true;
+            try
+            {
+                Map map = exitGridMap(__instance);
+                return map == null || !RowsInView(map, out ViewRows rows) || !rows.Above;
+            }
+            catch (Exception ex)
+            {
+                Log.ErrorOnce(IntegrationLog.Prefix + "As above, So below II: keeping the surface's leave zone off the levels above failed; it is drawn as vanilla has it. " + ex, 0x45484158);
+                return true;
+            }
+        }
+
+        public static bool DropPrefix(IntVec3 __0, ref int __1, ref bool __result)
+        {
+            if (!on || broken) return true;
+            try
+            {
+                Map map = Find.CurrentMap;
+                if (map == null || !RowsInView(map, out ViewRows rows) || (__0.z >= rows.MinZ && __0.z <= rows.MaxZ)) return true;
+                __1 = 0;
+                __result = false;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Log.ErrorOnce(IntegrationLog.Prefix + "As above, So below II: keeping the mouse over the ring on its own cell failed; it is left to As above, So below II. " + ex, 0x4548414D);
+                return true;
+            }
         }
 
         private static void Break(string what, Exception ex)

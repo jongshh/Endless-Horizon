@@ -142,8 +142,15 @@ namespace EndlessHorizon
                 foreach (bool step in GenReconstruction.Prepare(map)) yield return step;
             ChooseGenerator();
             yield return false;
+            if (Generator?.OwnsCoast != true)
+            {
+                foreach (bool step in Coast.CheckEdgeSteps(map, domain)) yield return step;
+                coast = Coast.Source;
+            }
+            Gen.ContinueEdgeSea = Coast.EdgeDropped;
             foreach (bool step in ReadPollutionSteps()) yield return step;
             foreach (bool step in Gen.FillSteps(coast, CoastFallback, River)) yield return step;
+            if (Gen.ContinueEdgeSea) Coast.Origin += $"; edge sea continued over {Gen.EdgeSeaCells} cells, detached land {Gen.DetachedLandCells} and its shallows {Gen.DetachedShallowCells} cells to sea";
             yield return false;
             ApplyCoastBoundary(coast);
             yield return false;

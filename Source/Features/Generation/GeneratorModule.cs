@@ -44,6 +44,9 @@ namespace EndlessHorizon
 
         public string CoastMode = "none";
         public int CoastCells, RiverCells;
+        internal bool ContinueEdgeSea;
+        internal int EdgeSeaCells;
+        internal int DetachedLandCells, DetachedShallowCells;
 
         internal void ForgetReflectedRoofs() => reflectedRoof = null;
 
@@ -418,6 +421,20 @@ namespace EndlessHorizon
             return map.terrainGrid.BaseTerrainAt(new IntVec3(sx, 0, sz))?.IsOcean ?? false;
         }
         private IntVec3 Clamp(IntVec3 c) => domain.Nearest(c);
+        private TerrainDef EdgeSeaAt(int x, int z)
+        {
+            float d = domain.Steps(x, z);
+            if (d <= MirrorSeamCells) return null;
+            float wobble = Mathf.Min(8f, d * 0.3f);
+            int wx = Mathf.RoundToInt(x + (float)warpX.GetValue(x, 0, z) * wobble);
+            int wz = Mathf.RoundToInt(z + (float)warpZ.GetValue(x, 0, z) * wobble);
+            IntVec3 near = domain.Nearest(new IntVec3(wx, 0, wz));
+            TerrainDef at = map.terrainGrid.BaseTerrainAt(near);
+            if (at == null || !at.IsOcean) return null;
+            if (at.passability == Traversability.Impassable) return at;
+            float reach = Mathf.Max(MirrorSeamCells + 2f, 8f + 6f * (float)macroX.GetValue(x, 0, z));
+            return d < reach ? at : MapGenUtility.DeepOceanWaterTerrainAt(near, map) ?? at;
+        }
         private Verse.Noise.Perlin warpX, warpZ;
         private readonly Dictionary<int, TerrainDef> dominantCache = new Dictionary<int, TerrainDef>();
         internal static bool Usable(TerrainDef t) => t != null && t.natural && !t.bridge && !t.dontRender;
@@ -732,6 +749,16 @@ namespace EndlessHorizon
                             else if (edge.IsOcean) t = Dominant(near);
                             if (t != edge && t.IsWater) CoastCells++;
                         }
+                        else if (ContinueEdgeSea && Generator?.OwnsCoast != true)
+                        {
+                            TerrainDef sea = EdgeSeaAt(x, z);
+                            if (sea != null)
+                            {
+                                t = sea;
+                                EdgeSeaCells++;
+                                reflectedRoof?.Remove(c);
+                            }
+                        }
                         if (ContinuesRivers(Generator) && River != null && !OwnsRiverAt(Generator?.Snapshot, x, z)
                             && !(t.IsOcean || (coast != null && t.IsWater && !edge.IsWater)))
                         {
@@ -760,10 +787,138 @@ namespace EndlessHorizon
             {
                 CoastMode = "worker";
             }
+            if (ContinueEdgeSea && Generator?.OwnsCoast != true)
+            {
+                foreach (bool step in DropDetachedLandSteps()) yield return step;
+            }
             if (Generator != null && ContinuesRivers(Generator))
             {
                 ApplyRiverPaint();
             }
+        }
+
+        private IEnumerable<bool> DropDetachedLandSteps()
+        {
+            int n = width * height, work = 0;
+            var state = new byte[n];
+            var queue = new Queue<int>();
+            for (int z = -r; z < domain.H + r; z++)
+            {
+                for (int x = -r; x < domain.W + r; x++)
+                {
+                    if (domain.Inside(x, z)) continue;
+                    int i = Index(x, z);
+                    TerrainDef t = cells[i];
+                    if (t == null || t.IsWater) continue;
+                    state[i] = 1;
+                    if (TouchesMapLand(x, z))
+                    {
+                        state[i] = 2;
+                        queue.Enqueue(i);
+                    }
+                }
+                if ((work += width) >= 16384)
+                {
+                    work = 0;
+                    yield return false;
+                }
+            }
+            while (queue.Count > 0)
+            {
+                int i = queue.Dequeue();
+                int x = i % width - r, z = i / width - r;
+                for (int k = 0; k < 4; k++)
+                {
+                    int j = RingNeighbour(x, z, k);
+                    if (j >= 0 && state[j] == 1)
+                    {
+                        state[j] = 2;
+                        queue.Enqueue(j);
+                    }
+                }
+                if (++work >= 16384)
+                {
+                    work = 0;
+                    yield return false;
+                }
+            }
+            var near = new byte[n];
+            var steps = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (state[i] == 0) continue;
+                near[i] = state[i] == 2 ? (byte)1 : (byte)2;
+                queue.Enqueue(i);
+            }
+            while (queue.Count > 0)
+            {
+                int i = queue.Dequeue();
+                if (steps[i] >= 5) continue;
+                int x = i % width - r, z = i / width - r;
+                for (int k = 0; k < 4; k++)
+                {
+                    int j = RingNeighbour(x, z, k);
+                    if (j < 0 || near[j] != 0 || state[j] != 0) continue;
+                    TerrainDef t = cells[j];
+                    if (t == null || !t.IsWater) continue;
+                    near[j] = near[i];
+                    steps[j] = (byte)(steps[i] + 1);
+                    queue.Enqueue(j);
+                }
+                if (++work >= 16384)
+                {
+                    work = 0;
+                    yield return false;
+                }
+            }
+            for (int z = -r; z < domain.H + r; z++)
+            {
+                for (int x = -r; x < domain.W + r; x++)
+                {
+                    int i = Index(x, z);
+                    bool land = state[i] == 1;
+                    bool shallow = !land && state[i] == 0 && near[i] == 2 && cells[i] != null && cells[i].IsOcean
+                        && cells[i].passability != Traversability.Impassable;
+                    if (!land && !shallow) continue;
+                    var c = new IntVec3(x, 0, z);
+                    TerrainDef sea = EdgeSeaAt(x, z);
+                    if (sea == null)
+                    {
+                        IntVec3 at = Clamp(c);
+                        sea = domain.Steps(x, z) < 8f ? MapGenUtility.ShallowOceanWaterTerrainAt(at, map) : MapGenUtility.DeepOceanWaterTerrainAt(at, map);
+                    }
+                    if (sea == null) continue;
+                    cells[i] = sea;
+                    samples[i] = rawSamples[i] = ReplacedSource(c, sea);
+                    reflectedRoof?.Remove(c);
+                    if (land) DetachedLandCells++;
+                    else DetachedShallowCells++;
+                }
+                if ((work += width) >= 16384)
+                {
+                    work = 0;
+                    yield return false;
+                }
+            }
+        }
+
+        private int RingNeighbour(int x, int z, int k)
+        {
+            int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), nz = z + (k == 2 ? 1 : k == 3 ? -1 : 0);
+            if (nx < -r || nz < -r || nx >= domain.W + r || nz >= domain.H + r || domain.Inside(nx, nz)) return -1;
+            return Index(nx, nz);
+        }
+
+        private bool TouchesMapLand(int x, int z)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), nz = z + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                if (!domain.Inside(nx, nz)) continue;
+                TerrainDef t = map.terrainGrid.BaseTerrainAt(new IntVec3(nx, 0, nz));
+                if (t != null && !t.IsWater) return true;
+            }
+            return false;
         }
     }
 }
