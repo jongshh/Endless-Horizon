@@ -586,6 +586,10 @@ namespace EndlessHorizon
             internal float[] Row = new float[0];
             internal double RefreshMs, UploadMs, LongestMs;
             internal int Refreshes;
+            internal int Part = -1, At, Revision, Frames;
+            internal double RunFillMs, RunUploadMs, LongestFrameMs;
+            internal int MostFrames;
+            internal readonly double[] PartMs = new double[4];
 
             internal Material MaterialFor(int q)
             {
@@ -677,12 +681,14 @@ namespace EndlessHorizon
             if (st.Row.Length < g.GW) st.Row = new float[g.GW];
             st.Grid = g;
             st.Dirty = true;
+            st.Part = -1;
             st.Bound = -1;
         }
 
         private static void BeforeDraw(Map map, CellRect view)
         {
             if (!On) return;
+            long frameStart = Stopwatch.GetTimestamp();
             RainGrid g = grids.Current(map);
             if (g == null || HorizonExtensions.StateOf(Owner) != "active") return;
             RainMap st = maps.GetValue(map, _ => new RainMap());
@@ -698,8 +704,8 @@ namespace EndlessHorizon
                     for (int q = 0; q < 4; q++) Bind(st, q, !Hidden);
                     st.Bound = bound;
                 }
-                if (HorizonInfo.Revision(map, "surface.snow") != g.SnowRevision) st.Dirty = true;
-                if (st.Dirty && Seen(g, view)) Refresh(map, st);
+                if (st.Part < 0 && HorizonInfo.Revision(map, "surface.snow") != g.SnowRevision) st.Dirty = true;
+                if ((st.Dirty || st.Part >= 0) && Seen(g, view)) Refresh(map, st, frameStart);
                 if (Reflections && !Hidden && !st.ReflectionFailed) ReflectionsBeforeDraw(map, view, g, st);
             }
             catch (Exception ex)
@@ -730,82 +736,181 @@ namespace EndlessHorizon
             return null;
         }
 
-        private static void Refresh(Map map, RainMap st)
+        private static readonly long RainBudget = Stopwatch.Frequency / 1000;
+
+        private const int PartSample = 0, PartSnow = 1, PartTexels = 2, PartUpload = 3;
+
+        private const int TexelPiece = 4096;
+
+        private static bool Spent(long frameStart) => Stopwatch.GetTimestamp() - frameStart >= RainBudget;
+
+        private static void Refresh(Map map, RainMap st, long frameStart)
         {
             long started = Stopwatch.GetTimestamp();
             RainGrid g = st.Grid;
-            MapComponent comp = st.Comp ??= ComponentOf(map);
-            var pixels = comp == null ? null : pixelsField.GetValue(comp) as Color32[];
-            var water = comp == null ? null : waterField.GetValue(comp) as float[];
-            var wet = comp == null ? null : wetField.GetValue(comp) as float[];
-            var basin = comp == null ? null : basinField.GetValue(comp) as float[];
-            int cells = g.W * g.H;
-            bool inside = pixels != null && water != null && wet != null && basin != null
-                && pixels.Length == cells && water.Length == cells && wet.Length == cells && basin.Length == cells;
-            st.Table.Start(kindFactors);
-            if (inside)
+            if (st.Part < 0)
             {
-                TerrainGrid terrain = map.terrainGrid;
-                SnowGrid snow = map.snowGrid;
-                int stride = cells >= 40000 ? 2 : 1;
-                for (int z = 0; z < g.H; z += stride)
+                st.Dirty = false;
+                st.Part = PartSample;
+                st.At = 0;
+                st.Frames = 0;
+                st.RunFillMs = st.RunUploadMs = 0;
+                st.Table.Start(kindFactors);
+            }
+            st.Frames++;
+            bool more = false;
+            long at = started;
+            if (st.Part == PartSample)
+            {
+                more = Sample(map, st, g, frameStart);
+                if (!more)
                 {
-                    for (int x = 0; x < g.W; x += stride)
-                    {
-                        int i = z * g.W + x;
-                        Color32 px = pixels[i];
-                        if (px.a != 255 || px.b != 0 || !g.Shape.InMap(x, z)) continue;
-                        int kind = KindOf(terrain.TerrainAt(i));
-                        if (kind < 0) continue;
-                        float depth = snow.GetDepth(new IntVec3(x, 0, z));
-                        st.Table.Add(kind, RealisticRainRules.SnowLevel(depth), RealisticRainRules.BucketOf(basin[i]), water[i], wet[i]);
-                    }
+                    st.Table.Finish();
+                    st.Part = PartSnow;
+                    st.At = 0;
+                    st.Revision = HorizonInfo.Revision(map, "surface.snow");
+                    more = Spent(frameStart);
+                }
+                at = PartSpent(st, PartSample, at);
+            }
+            if (!more && st.Part == PartSnow)
+            {
+                more = st.Revision != g.SnowRevision && ReadSnow(map, g, st, frameStart);
+                if (!more)
+                {
+                    g.SnowRevision = st.Revision;
+                    st.Part = PartTexels;
+                    st.At = 0;
+                    more = Spent(frameStart);
+                }
+                at = PartSpent(st, PartSnow, at);
+            }
+            if (!more && st.Part == PartTexels)
+            {
+                more = Texels(g, st, frameStart);
+                if (!more)
+                {
+                    st.Part = PartUpload;
+                    st.At = 0;
+                    more = Spent(frameStart);
+                }
+                PartSpent(st, PartTexels, at);
+            }
+            long filled = Stopwatch.GetTimestamp();
+            st.RunFillMs += (filled - started) * 1000.0 / Stopwatch.Frequency;
+            if (!more && st.Part == PartUpload)
+            {
+                for (int uploads = 0; st.At < 4; st.At++, uploads++)
+                {
+                    if (uploads > 0 && Spent(frameStart)) break;
+                    if (st.At == RealisticRainRules.NorthEast) CopyEdge(map, st, g);
+                    st.Tex[st.At].SetPixels32(st.Px[st.At]);
+                    st.Tex[st.At].Apply(false);
+                }
+                st.RunUploadMs += (Stopwatch.GetTimestamp() - filled) * 1000.0 / Stopwatch.Frequency;
+                PartSpent(st, PartUpload, filled);
+            }
+            st.LongestFrameMs = Math.Max(st.LongestFrameMs, (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
+            if (st.Part != PartUpload || st.At < 4) return;
+            st.Part = -1;
+            st.RefreshMs = st.RunFillMs;
+            st.UploadMs = st.RunUploadMs;
+            st.LongestMs = Math.Max(st.LongestMs, st.RefreshMs + st.UploadMs);
+            st.MostFrames = Math.Max(st.MostFrames, st.Frames);
+            st.Refreshes++;
+        }
+
+        private static long PartSpent(RainMap st, int part, long from)
+        {
+            long now = Stopwatch.GetTimestamp();
+            st.PartMs[part] = Math.Max(st.PartMs[part], (now - from) * 1000.0 / Stopwatch.Frequency);
+            return now;
+        }
+
+        private static bool Arrays(Map map, RainMap st, RainGrid g, out Color32[] pixels, out float[] water, out float[] wet, out float[] basin)
+        {
+            MapComponent comp = st.Comp ??= ComponentOf(map);
+            pixels = comp == null ? null : pixelsField.GetValue(comp) as Color32[];
+            water = comp == null ? null : waterField.GetValue(comp) as float[];
+            wet = comp == null ? null : wetField.GetValue(comp) as float[];
+            basin = comp == null ? null : basinField.GetValue(comp) as float[];
+            int cells = g.W * g.H;
+            return pixels != null && water != null && wet != null && basin != null
+                && pixels.Length == cells && water.Length == cells && wet.Length == cells && basin.Length == cells;
+        }
+
+        private static bool Sample(Map map, RainMap st, RainGrid g, long frameStart)
+        {
+            if (!Arrays(map, st, g, out Color32[] pixels, out float[] water, out float[] wet, out float[] basin)) return false;
+            TerrainGrid terrain = map.terrainGrid;
+            SnowGrid snow = map.snowGrid;
+            int stride = g.W * g.H >= 40000 ? 2 : 1;
+            for (int z = st.At; z < g.H; z += stride)
+            {
+                for (int x = 0; x < g.W; x += stride)
+                {
+                    int i = z * g.W + x;
+                    Color32 px = pixels[i];
+                    if (px.a != 255 || px.b != 0 || !g.Shape.InMap(x, z)) continue;
+                    int kind = KindOf(terrain.TerrainAt(i));
+                    if (kind < 0) continue;
+                    float depth = snow.GetDepth(new IntVec3(x, 0, z));
+                    st.Table.Add(kind, RealisticRainRules.SnowLevel(depth), RealisticRainRules.BucketOf(basin[i]), water[i], wet[i]);
+                }
+                if (z + stride < g.H && Spent(frameStart))
+                {
+                    st.At = z + stride;
+                    return true;
                 }
             }
-            st.Table.Finish();
-            int revision = HorizonInfo.Revision(map, "surface.snow");
-            if (revision != g.SnowRevision)
+            return false;
+        }
+
+        private static bool ReadSnow(Map map, RainGrid g, RainMap st, long frameStart)
+        {
+            int li = st.At;
+            while (li < g.LiveCount)
             {
-                ReadSnow(map, g, st);
-                g.SnowRevision = revision;
+                int cell = g.LiveCell[li], rowFirst = cell - cell % g.GW, end = li + 1;
+                while (end < g.LiveCount && g.LiveCell[end] < rowFirst + g.GW && g.LiveCell[end] - g.LiveCell[end - 1] <= SnowGap) end++;
+                int z = cell / g.GW - g.South, x0 = cell - rowFirst - g.West;
+                if (!HorizonWorld.Copy(map, "surface.snow", new CellRect(x0, z, g.LiveCell[end - 1] - cell + 1, 1), st.Row)) return false;
+                for (int k = li; k < end; k++)
+                    g.LiveSnow[k] = (byte)RealisticRainRules.SnowLevel(st.Row[g.LiveCell[k] - cell]);
+                li = end;
+                if (li < g.LiveCount && Spent(frameStart))
+                {
+                    st.At = li;
+                    return true;
+                }
             }
-            for (int i = 0; i < g.LiveCount; i++)
+            return false;
+        }
+
+        private const int SnowGap = 8;
+
+        private static bool Texels(RainGrid g, RainMap st, long frameStart)
+        {
+            for (int i = st.At; i < g.LiveCount; i++)
             {
                 int slot = st.Table.SlotFor(g.LiveKind[i], g.LiveSnow[i]);
                 float fade = g.LiveFade[i];
                 float standing = Puddles ? st.Table.Water(slot, g.LiveBucket[i]) * fade : 0f;
                 st.Px[g.LiveQuadrant[i]][g.LiveTexel[i]] = RealisticRainRules.Encode(standing, st.Table.Wet(slot) * fade, true, 1f);
+                if ((i + 1) % TexelPiece == 0 && i + 1 < g.LiveCount && Spent(frameStart))
+                {
+                    st.At = i + 1;
+                    return true;
+                }
             }
-            if (inside)
-            {
-                Color32[] ne = st.Px[RealisticRainRules.NorthEast];
-                for (int j = 0; j < g.EdgeTexel.Length; j++) ne[g.EdgeTexel[j]] = pixels[g.EdgeMap[j]];
-            }
-            long filled = Stopwatch.GetTimestamp();
-            for (int q = 0; q < 4; q++)
-            {
-                st.Tex[q].SetPixels32(st.Px[q]);
-                st.Tex[q].Apply(false);
-            }
-            long done = Stopwatch.GetTimestamp();
-            st.RefreshMs = (filled - started) * 1000.0 / Stopwatch.Frequency;
-            st.UploadMs = (done - filled) * 1000.0 / Stopwatch.Frequency;
-            st.LongestMs = Math.Max(st.LongestMs, st.RefreshMs + st.UploadMs);
-            st.Refreshes++;
-            st.Dirty = false;
+            return false;
         }
 
-        private static void ReadSnow(Map map, RainGrid g, RainMap st)
+        private static void CopyEdge(Map map, RainMap st, RainGrid g)
         {
-            int li = 0;
-            for (int z = -g.South; z < g.North && li < g.LiveCount; z++)
-            {
-                int first = (z + g.South) * g.GW;
-                if (g.LiveCell[li] >= first + g.GW) continue;
-                if (!HorizonWorld.Copy(map, "surface.snow", new CellRect(-g.West, z, g.GW, 1), st.Row)) return;
-                for (; li < g.LiveCount && g.LiveCell[li] < first + g.GW; li++)
-                    g.LiveSnow[li] = (byte)RealisticRainRules.SnowLevel(st.Row[g.LiveCell[li] - first]);
-            }
+            if (!Arrays(map, st, g, out Color32[] pixels, out _, out _, out _)) return;
+            Color32[] ne = st.Px[RealisticRainRules.NorthEast];
+            for (int j = 0; j < g.EdgeTexel.Length; j++) ne[g.EdgeTexel[j]] = pixels[g.EdgeMap[j]];
         }
 
         private static void Changed(Map map, string id, CellRect area)
@@ -843,6 +948,7 @@ namespace EndlessHorizon
             return head + $" band={g.Band} end={g.End} box=W{g.West}/S{g.South}/E{g.East}/N{g.North} strips={g.Strips.Count} inView={inView}"
                 + $" straddling={g.Straddling} texels={texels} live={g.LiveCount} water={g.WaterCount} edge={g.EdgeTexel.Length}"
                 + $" refreshes={st?.Refreshes ?? 0} refreshMs={N(st?.RefreshMs ?? 0)} uploadMs={N(st?.UploadMs ?? 0)} longestMs={N(st?.LongestMs ?? 0)}"
+                + $" longestFrameMs={N(st?.LongestFrameMs ?? 0)} mostFrames={st?.MostFrames ?? 0} partMs={(st == null ? "-" : string.Join("/", st.PartMs.Select(N)))}"
                 + $" samples={st?.Table.Samples ?? 0} kinds={kindFactors.Count} failed={st?.Failed ?? false} |{ReflectionSummary(g, st)} | {SnowSummary(map)} detail=\"{Detail}\"";
         }
 
