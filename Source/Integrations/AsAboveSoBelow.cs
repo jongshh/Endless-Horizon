@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EndlessHorizon.Api;
@@ -84,13 +85,26 @@ namespace EndlessHorizon
             observed = observed ?? HorizonInfo.Observe(Owner, Changed);
             broken = false;
             on = true;
-            Detail = "on: the ring is built around the surface level and drawn around the level in view; nothing underground";
+            Detail = "on: the ring is built around the surface level and drawn around the level in view; nothing underground"
+                + (pictures ? "; the levels below are its pictures of each floor (3.0)" : "");
             HorizonInfo.Report(Owner, "levels", Detail);
             return null;
         }
 
+        private static bool pictures;
+
         private static void Optional(Harmony harmony, Type bands)
         {
+            pictures = AccessTools.TypeByName("AsAboveSoBelow.ABStacked") != null;
+            if (pictures)
+            {
+                Log.Message(IntegrationLog.Prefix + "As above, So below II draws the levels below as pictures of each floor (3.0): its older lighting, edge fog and copies of the levels below are not there to follow.");
+                Pictures(harmony);
+                FleckMirror(harmony);
+                Camera(harmony);
+                LeaveZoneAndMouse(harmony);
+                return;
+            }
             try
             {
                 Type lighting = AccessTools.TypeByName("AsAboveSoBelow.SectionLayer_ABBelowLighting");
@@ -349,19 +363,159 @@ namespace EndlessHorizon
                 bool settled = band == s.LastBand;
                 s.LastBand = band;
                 CellRect level = bandRect(map, band);
-                if (band < surface)
+                int from = DrawsFrom();
+                try
                 {
-                    IntegrationClippers.Draw(map, level, 0);
-                    return;
+                    if (band < surface)
+                    {
+                        IntegrationClippers.Draw(map, level, 0);
+                        return;
+                    }
+                    int shift = level.minZ - bandRect(map, surface).minZ, above = band - surface;
+                    HorizonView.DrawLevel(map, IntegrationCamera.View(), above <= HorizonInfo.LevelCount(map) ? above : 0, shift);
+                    if (!HorizonInfo.FogShown(map)) IntegrationClippers.Draw(map, level, HorizonInfo.RingWidth(map));
+                    if (above > 0 && settled) MarkPending(map, s, band);
                 }
-                int shift = level.minZ - bandRect(map, surface).minZ, above = band - surface;
-                HorizonView.DrawLevel(map, IntegrationCamera.View(), above <= HorizonInfo.LevelCount(map) ? above : 0, shift);
-                if (!HorizonInfo.FogShown(map)) IntegrationClippers.Draw(map, level, HorizonInfo.RingWidth(map));
-                if (above > 0 && settled) MarkPending(map, s, band);
+                finally
+                {
+                    ViewOnlyFrom(from);
+                }
             }
             catch (Exception ex)
             {
                 Break("drawing the ring around the level in view failed", ex);
+            }
+        }
+
+        private static Func<int> drawsQueued;
+        private static Func<int, Waylith.Graphics.Meshes.Mesh> drawnMesh;
+        private static System.Threading.Lock drawsLock;
+        private static HashSet<Waylith.Graphics.Meshes.Mesh> viewOnly, shared;
+        private static Func<bool> picturesInstalled, picturesOn;
+        private static bool viewOnlyBroken;
+
+        internal static Action<Map, CellRect> FloorDrawn;
+
+        private static void Pictures(Harmony harmony)
+        {
+            try
+            {
+                Type waylith = AccessTools.TypeByName("AsAboveSoBelow.ABStackedWaylith"), stacked = AccessTools.TypeByName("AsAboveSoBelow.ABStacked");
+                Type state = waylith == null ? null : AccessTools.Inner(waylith, "State");
+                var meshes = (state == null ? null : AccessTools.Field(state, "viewOnlyMeshes"))?.GetValue(null) as HashSet<Waylith.Graphics.Meshes.Mesh>;
+                MethodInfo installed = waylith == null ? null : AccessTools.PropertyGetter(waylith, "Installed");
+                MethodInfo shown = stacked == null ? null : AccessTools.PropertyGetter(stacked, "On");
+                Type submission = typeof(Waylith.Rendering.MeshDrawSubmission);
+                FieldInfo commands = AccessTools.Field(submission, "Commands"), sync = AccessTools.Field(submission, "SyncRoot");
+                if (meshes == null || installed?.ReturnType != typeof(bool) || !installed.IsStatic || shown?.ReturnType != typeof(bool) || !shown.IsStatic
+                    || commands == null || !commands.IsStatic || sync?.FieldType != typeof(System.Threading.Lock) || !sync.IsStatic)
+                    Log.Message(IntegrationLog.Prefix + "As above, So below II: its pictures of the levels below, or the game's list of draws, are not as expected; the ring of the level in view may show in them.");
+                else
+                {
+                    picturesInstalled = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), installed);
+                    picturesOn = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), shown);
+                    MemberExpression list = Expression.Field(null, commands);
+                    drawsQueued = Expression.Lambda<Func<int>>(Expression.Property(list, "Count")).Compile();
+                    ParameterExpression i = Expression.Parameter(typeof(int), "i");
+                    Expression mesh = Expression.Property(Expression.Property(Expression.Property(list, "Item", i), "Command"), "Mesh");
+                    drawnMesh = Expression.Lambda<Func<int, Waylith.Graphics.Meshes.Mesh>>(mesh, i).Compile();
+                    drawsLock = (System.Threading.Lock)sync.GetValue(null);
+                    shared = SharedMeshes();
+                    viewOnly = meshes;
+                }
+            }
+            catch (Exception ex)
+            {
+                viewOnly = null;
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the ring of the level in view out of its pictures of the levels below could not be set up; it may show in them. " + ex);
+            }
+            try
+            {
+                Type cull = AccessTools.TypeByName("AsAboveSoBelow.ABStackedCull");
+                MethodInfo things = cull == null ? null : AccessTools.DeclaredMethod(cull, "DrawThings", new[] { typeof(Map), typeof(int) });
+                if (things != null && things.IsStatic && HasParameter(things, "map", typeof(Map)) && HasParameter(things, "band", typeof(int)))
+                    harmony.Patch(things, postfix: Patch(nameof(FloorThingsPostfix)));
+                else Log.Message(IntegrationLog.Prefix + "As above, So below II: its drawing of a level below changed; what EH cuts to the level in view (Surveillance Shift's fog) is not drawn over the levels below.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: drawing over its pictures of the levels below could not be set up; what EH cuts to the level in view (Surveillance Shift's fog) is not drawn there. " + ex);
+            }
+        }
+
+        private static HashSet<Waylith.Graphics.Meshes.Mesh> SharedMeshes()
+        {
+            var meshes = new HashSet<Waylith.Graphics.Meshes.Mesh>();
+            void Add(object value)
+            {
+                if (value is Mesh m && m.EngineMesh != null) meshes.Add(m.EngineMesh);
+            }
+            foreach (FieldInfo f in typeof(MeshPool).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            {
+                object value = f.GetValue(null);
+                if (value is Mesh[] array) foreach (Mesh m in array) Add(m);
+                else if (value is System.Collections.IDictionary pool) foreach (object m in pool.Values) Add(m);
+                else Add(value);
+            }
+            return meshes;
+        }
+
+        private static int DrawsFrom()
+        {
+            if (viewOnly == null || viewOnlyBroken) return -1;
+            try
+            {
+                if (!picturesInstalled() || !picturesOn() || Waylith.Rendering.MeshDrawSubmission.IsCapturing) return -1;
+                using (drawsLock.EnterScope()) return drawsQueued();
+            }
+            catch (Exception ex)
+            {
+                ViewOnlyFailed(ex);
+                return -1;
+            }
+        }
+
+        private static void ViewOnlyFrom(int from)
+        {
+            if (from < 0 || viewOnlyBroken) return;
+            try
+            {
+                using (drawsLock.EnterScope())
+                {
+                    int to = drawsQueued();
+                    for (int i = from; i < to; i++)
+                    {
+                        Waylith.Graphics.Meshes.Mesh mesh = drawnMesh(i);
+                        if (mesh == null || shared.Contains(mesh)) continue;
+                        viewOnly.Add(mesh);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ViewOnlyFailed(ex);
+            }
+        }
+
+        private static void ViewOnlyFailed(Exception ex)
+        {
+            viewOnlyBroken = true;
+            Log.Error(IntegrationLog.Prefix + "As above, So below II: keeping the ring of the level in view out of its pictures of the levels below failed; it may show in them. " + ex);
+        }
+
+        private static void FloorThingsPostfix(Map map, int band)
+        {
+            Action<Map, CellRect> drawn = FloorDrawn;
+            if (drawn == null || !on || broken || map == null || !pictures) return;
+            try
+            {
+                if (!Banded(map, out Stack s) || !s.Managed || !Presenting()) return;
+                drawn(map, bandRect(map, band));
+            }
+            catch (Exception ex)
+            {
+                FloorDrawn = null;
+                Log.Error(IntegrationLog.Prefix + "As above, So below II: drawing over its picture of a level below failed; nothing more is drawn there. " + ex);
             }
         }
 
@@ -563,6 +717,7 @@ namespace EndlessHorizon
 
         private static ulong BelowThings()
         {
+            if (pictures) return 0UL;
             if (!belowThingsAsked)
             {
                 belowThingsAsked = true;

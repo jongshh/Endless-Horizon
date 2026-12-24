@@ -42,6 +42,10 @@ namespace EndlessHorizon
         private static AccessTools.FieldRef<object, Mesh> quadMesh;
         private static AccessTools.FieldRef<object, int> quadX, quadZ;
         private static AccessTools.FieldRef<object, float> quadAltitude;
+        private static MethodInfo quadDraw;
+        private static Map floorMap;
+        private static CellRect floorBand;
+        private static bool floorFogBroken;
 
         private static Map recording;
         private static readonly List<Sight> recorded = new List<Sight>();
@@ -74,6 +78,8 @@ namespace EndlessHorizon
             internal CellRect Edge = CellRect.Empty;
             internal int ViewShift;
             internal readonly Dictionary<int, Mesh> BandQuads = new Dictionary<int, Mesh>();
+            internal object Renderer;
+            internal int QuadFrame = -1000;
         }
 
         private sealed class Cover
@@ -282,6 +288,8 @@ namespace EndlessHorizon
                 quadMesh = AccessTools.FieldRefAccess<Mesh>(renderer, "mesh");
                 harmony.Patch(draw, prefix: new HarmonyMethod(typeof(Compat_SurveillanceShift), nameof(BeforeQuad)),
                     finalizer: new HarmonyMethod(typeof(Compat_SurveillanceShift), nameof(AfterQuad)));
+                quadDraw = draw;
+                Compat_AsAboveSoBelow.FloorDrawn = FloorFog;
             }
             catch (Exception ex)
             {
@@ -338,7 +346,14 @@ namespace EndlessHorizon
             {
                 Map map = quadMap(__instance);
                 if (map == null || !maps.TryGetValue(map, out MapState s) || !s.Covered || !s.Stacked) return;
-                if (!Compat_AsAboveSoBelow.LevelInView(map, out CellRect band, out _)) return;
+                CellRect band;
+                if (map == floorMap) band = floorBand;
+                else
+                {
+                    if (!Compat_AsAboveSoBelow.LevelInView(map, out band, out _)) return;
+                    s.Renderer = __instance;
+                    s.QuadFrame = Time.frameCount;
+                }
                 Mesh whole = quadMesh(__instance);
                 if (whole == null) return;
                 if (!s.BandQuads.TryGetValue(band.minZ, out Mesh cut) || cut == null)
@@ -356,6 +371,28 @@ namespace EndlessHorizon
         {
             if (__state != null && __instance != null) quadMesh(__instance) = __state;
             return __exception;
+        }
+
+        private static void FloorFog(Map map, CellRect band)
+        {
+            if (!on || broken || coverBroken || floorFogBroken || quadMesh == null || quadDraw == null) return;
+            if (!maps.TryGetValue(map, out MapState s) || !s.Covered || !s.Stacked || s.Renderer == null || Time.frameCount - s.QuadFrame > 2) return;
+            floorMap = map;
+            floorBand = band;
+            try
+            {
+                quadDraw.Invoke(s.Renderer, null);
+            }
+            catch (Exception ex)
+            {
+                floorFogBroken = true;
+                Log.Error(IntegrationLog.Prefix + "Surveillance Shift: drawing its fog over a level below failed; As above, So below II's levels below show without it. "
+                    + (ex is TargetInvocationException t && t.InnerException != null ? t.InnerException : ex));
+            }
+            finally
+            {
+                floorMap = null;
+            }
         }
 
         private static Mesh BandQuad(int mapX, int mapZ, float y, CellRect band)

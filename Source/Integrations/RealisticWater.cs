@@ -182,7 +182,30 @@ namespace EndlessHorizon
             return box.Width > 0 && box.Height > 0;
         }
 
-        internal static int LiftFor(int mapHeight, int ring, int sz) => sz <= 0 ? 0 : sz * ((mapHeight + ring + 2 + sz - 1) / sz);
+        internal static int LiftFor(int mapHeight, int ring, int sz)
+        {
+            if (sz <= 0) return 0;
+            int step = sz / Gcd(sz, GroundTile) * GroundTile;
+            return step * ((mapHeight + ring + 2 + step - 1) / step);
+        }
+
+        internal const int GroundTile = 16;
+
+        internal static CellRect OnGroundTiles(CellRect box) =>
+            CellRect.FromLimits(box.minX - Mod(box.minX, GroundTile), box.minZ - Mod(box.minZ, GroundTile), box.maxX, box.maxZ);
+
+        private static int Mod(int v, int m) => (v % m + m) % m;
+
+        private static int Gcd(int a, int b)
+        {
+            while (b != 0)
+            {
+                int t = a % b;
+                a = b;
+                b = t;
+            }
+            return a;
+        }
 
         internal static Vector4 LiftedBand(MapComponent comp, int z)
         {

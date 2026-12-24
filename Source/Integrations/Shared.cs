@@ -19,6 +19,7 @@ namespace EndlessHorizon
     {
         private const float ClipSize = 500f;
         private static readonly MaterialPropertyBlock across = new MaterialPropertyBlock(), along = new MaterialPropertyBlock();
+        private static Mesh quad;
 
         internal static void Draw(Map map, CellRect inner, int offset, Material material = null)
         {
@@ -40,7 +41,8 @@ namespace EndlessHorizon
             block.SetVector(ShaderPropertyIDs.MainTextureScale, size);
             block.SetVector(ShaderPropertyIDs.MainTextureOffset, centre);
             Matrix4x4 place = Matrix4x4.TRS(new Vector3(x, AltitudeLayer.WorldClipper.AltitudeFor(), z), Quaternion.identity, size);
-            Graphics.DrawMesh(MeshPool.plane10, place, edge, 0, null, 0, block);
+            if (quad == null) quad = MeshMakerPlanes.NewPlaneMesh(1f);
+            Graphics.DrawMesh(quad, place, edge, 0, null, 0, block);
         }
     }
 

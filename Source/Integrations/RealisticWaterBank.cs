@@ -266,6 +266,7 @@ namespace EndlessHorizon
                 Report(map, "left out: no playable area");
                 yield break;
             }
+            box = Compat_RealisticWater.OnGroundTiles(box);
 
             Job done = w.Done;
             w.Done = null;
@@ -471,7 +472,7 @@ namespace EndlessHorizon
                 River = RealisticWaterRiver.On, Tide = RealisticWaterRiver.Tide(comp),
                 Soft = new Dictionary<TerrainDef, bool>(), Blends = new Dictionary<TerrainDef, bool>(),
                 WaterLaid = new Dictionary<(TerrainDef, TerrainDef), bool>(),
-                Y = Altitudes.AltitudeFor((AltitudeLayer)2) + 0.01f,
+                Y = Altitudes.AltitudeFor((AltitudeLayer)2) + 0.024f,
             };
             var rock = new bool[n];
             var rowTop = new TerrainDef[sx];
@@ -742,7 +743,7 @@ namespace EndlessHorizon
                 var sheets = Stopwatch.StartNew();
                 try
                 {
-                    job.Sheets = RealisticWaterSheets.Work(job.SheetsIn, job.Top, job.Base, job.Foundation, job.Polluted, marsh,
+                    job.Sheets = RealisticWaterSheets.Work(job.SheetsIn, job.Top, job.Base, job.Foundation, job.Edifice, job.Polluted, marsh,
                         job.Sx, job.Sz, job.MinX, job.MinZ, job.W, job.H, job.Lift, job.PlayMinZ);
                 }
                 catch (Exception ex)

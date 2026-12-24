@@ -158,7 +158,7 @@ namespace EndlessHorizon
             {
                 iced = top != null && bas != null && RwIceOver(top, bas);
                 TerrainDef t = top != null && RwWaterFloor(top, bas) ? top : bas;
-                if (t == null || RwPuddle(t)) return 0;
+                if (t == null || t.dontRender || RwPuddle(t)) return 0;
                 byte c = t.IsRiver ? (byte)2 : t.IsWater ? (byte)1 : (byte)0;
                 if (c == 0) return 0;
                 if (RwOurs(t)) c |= OursBit;
@@ -427,7 +427,9 @@ namespace EndlessHorizon
                         sd[i] = Mathf.Max(sd[i], count >= 2 ? 0.62f : 0.56f);
                     }
                     else if ((code[i] & KindBits) == 2 && sd[i] < 0.45f
-                        && (n > 0 && Narrow(i - 1) || n + 1 < w && Narrow(i + 1) || m > 0 && Narrow(i - w) || m < h - 1 && Narrow(i + w)))
+                        && (n > 0 && Narrow(i - 1) || n + 1 < w && Narrow(i + 1) || m > 0 && Narrow(i - w) || m < h - 1 && Narrow(i + w)
+                            || n > 0 && m > 0 && Narrow(i - w - 1) || n + 1 < w && m > 0 && Narrow(i - w + 1)
+                            || n > 0 && m < h - 1 && Narrow(i + w - 1) || n + 1 < w && m < h - 1 && Narrow(i + w + 1)))
                         sd[i] = Mathf.Max(sd[i], 0.45f);
                 }
                 if (m >= h - 1) return;
@@ -436,13 +438,13 @@ namespace EndlessHorizon
                     int a = o + x, b = a + 1, c = a + w, d = c + 1;
                     if (Water(a) && Water(d) && !Water(b) && !Water(c) && (Narrow(a) || Narrow(d)))
                     {
-                        sd[b] = Mathf.Max(sd[b], -0.18f);
-                        sd[c] = Mathf.Max(sd[c], -0.18f);
+                        sd[b] = Mathf.Max(sd[b], 0.02f);
+                        sd[c] = Mathf.Max(sd[c], 0.02f);
                     }
                     else if (Water(b) && Water(c) && !Water(a) && !Water(d) && (Narrow(b) || Narrow(c)))
                     {
-                        sd[a] = Mathf.Max(sd[a], -0.18f);
-                        sd[d] = Mathf.Max(sd[d], -0.18f);
+                        sd[a] = Mathf.Max(sd[a], 0.02f);
+                        sd[d] = Mathf.Max(sd[d], 0.02f);
                     }
                 }
             }

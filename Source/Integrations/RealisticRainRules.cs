@@ -100,11 +100,18 @@ namespace EndlessHorizon
         internal static string SnowFragmentProblem(string text) =>
             ReadsProblem(text, "RR_Snow.frag.glsl", SnowFragmentLines, "r = snow depth, g = polluted, b = unroofed mask, a = shore/ice sd");
 
+        private const string LodRead = "vec4 d = textureLod(_DataTex, ", LodLevel0 = ", 0.0);";
+
+        internal static string AsRead(string line) =>
+            line.StartsWith(LodRead, StringComparison.Ordinal) && line.EndsWith(LodLevel0, StringComparison.Ordinal) && line.Length > LodRead.Length + LodLevel0.Length
+                ? "vec4 d = texture(_DataTex, " + line.Substring(LodRead.Length, line.Length - LodRead.Length - LodLevel0.Length) + ");"
+                : line;
+
         private static string ReadsProblem(string text, string file, string[] wantedLines, string meaning)
         {
             if (string.IsNullOrEmpty(text)) return file + " not found";
             var lines = new List<string>();
-            foreach (string line in text.Split('\n')) lines.Add(line.Trim());
+            foreach (string line in text.Split('\n')) lines.Add(AsRead(line.Trim()));
             foreach (string wanted in wantedLines)
                 if (!lines.Contains(wanted)) return file + " changed: " + wanted;
             if (!text.Contains(meaning)) return file + ": the data texture means something else";

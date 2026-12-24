@@ -201,7 +201,7 @@ namespace EndlessHorizon
                     RowOutside = new float[sx],
                     LowY = Altitudes.AltitudeFor((AltitudeLayer)2) + 0.01f,
                     HighY = Altitudes.AltitudeFor((AltitudeLayer)28),
-                    PoolY = Altitudes.AltitudeFor((AltitudeLayer)2) + 0.012f,
+                    PoolY = Altitudes.AltitudeFor((AltitudeLayer)2) + 0.026f,
                 };
                 if (input.Flies)
                 {
@@ -293,7 +293,7 @@ namespace EndlessHorizon
             if (blended) f |= Blended;
             if (soft) f |= Soft;
             if (soft && (!blended || softFn(a) && softFn(b))) f |= SoftParts;
-            if ((int)t.edgeType == 0 && !t.natural && !t.temporary && !t.IsWater && !blended) f |= PoolBlock;
+            if (t.bridge || (int)t.edgeType == 0 && !t.natural && !t.temporary && !t.IsWater && !blended) f |= PoolBlock;
             input.Flags[i] = f;
             if (soft && input.Looks.Count < MaxLooks)
             {
@@ -350,7 +350,7 @@ namespace EndlessHorizon
             internal int Sx, Sz, MinX, MinZ;
             internal int Lift;
             internal int[] Top, Base;
-            internal bool[] Foundation, Found, Polluted, Outside, Roofed, Fogged;
+            internal bool[] Foundation, Edifice, Found, Polluted, Outside, Roofed, Fogged;
             internal byte[] Marsh;
             internal int[] Flags, Look, BlendA, BlendB;
             internal Dictionary<int, int> Pairs = new Dictionary<int, int>();
@@ -400,15 +400,15 @@ namespace EndlessHorizon
             internal double GroundMs, MistMs, FlyMs, HotMs, ConvertMs;
         }
 
-        internal static Output Work(Input input, TerrainDef[] top, TerrainDef[] bas, bool[] foundation, bool[] polluted, byte[] marsh,
-            int sx, int sz, int minX, int minZ, int w, int h, int lift, int playMinZ)
+        internal static Output Work(Input input, TerrainDef[] top, TerrainDef[] bas, bool[] foundation, bool[] edifice, bool[] polluted,
+            byte[] marsh, int sx, int sz, int minX, int minZ, int w, int h, int lift, int playMinZ)
         {
             var clock = Stopwatch.StartNew();
             int n = sx * sz;
             var g = new Grid
             {
                 Sx = sx, Sz = sz, MinX = minX, MinZ = minZ, Lift = lift, Top = new int[n], Base = new int[n], Foundation = foundation,
-                Found = new bool[n], Polluted = polluted, Outside = input.Outside, Roofed = input.Roofed, Fogged = input.Fogged, Marsh = marsh,
+                Edifice = edifice, Found = new bool[n], Polluted = polluted, Outside = input.Outside, Roofed = input.Roofed, Fogged = input.Fogged, Marsh = marsh,
                 Flags = input.Flags.ToArray(), Look = input.Look.ToArray(), BlendA = input.BlendA.ToArray(), BlendB = input.BlendB.ToArray(),
                 Pairs = input.Pairs, Soil = input.Soil, Ground = input.Ground, Flies = input.Flies, Hot = input.Hot,
                 LowY = input.LowY, HighY = input.HighY, PoolY = input.PoolY, Distance = distanceFn, Blur = blurFn,
@@ -961,7 +961,8 @@ namespace EndlessHorizon
             for (int i = 0; i < n; i++)
             {
                 int t = g.Top[i];
-                hot[i] = new Color32(B(0.5f + inside[i] / 16f), (byte)(g.Has(t, Natural) && !g.Has(t, Water) && !g.Foundation[i] ? 255 : 0),
+                hot[i] = new Color32(B(0.5f + inside[i] / 16f),
+                    (byte)(g.Has(t, Natural) && !g.Has(t, Water) && !g.Foundation[i] && (g.Edifice == null || !g.Edifice[i]) ? 255 : 0),
                     (byte)(g.Has(t, SpringFlood) ? 255 : 0), 255);
             }
             o.Hot = RealisticWaterBank.Turn(hot, sx, sz, RealisticWaterBank.TurnOf(g.MinX, sx), RealisticWaterBank.TurnOf(g.MinZ, sz));
